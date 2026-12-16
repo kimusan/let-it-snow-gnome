@@ -20,6 +20,30 @@ test('isDesktopLayer detects DING windows on Wayland and X11', () => {
         'plain window is not desktop-layer');
 });
 
+test('covered segments are reported in local coordinates', () => {
+    const rects = [
+        { id: 'a', kind: 'window', x: 100, y: 100, w: 500, h: 400, maximized: false, monitor: 0 },
+        { id: 'b', kind: 'window', x: 200, y: 50, w: 200, h: 300, maximized: false, monitor: 0 },
+    ];
+    const a = buildSurfaces(rects).find(s => s.id === 'a');
+    equal(a.exposed, true, 'partially covered edge still exposed');
+    equal(a.covered.length, 1, 'one covered segment');
+    equal(a.covered[0][0], 100, 'segment starts at local 100 (200 - 100)');
+    equal(a.covered[0][1], 300, 'segment ends at local 300 (400 - 100)');
+});
+
+test('fully covered surfaces report the whole width covered', () => {
+    const rects = [
+        { id: 'a', kind: 'window', x: 100, y: 100, w: 500, h: 400, maximized: false, monitor: 0 },
+        { id: 'm', kind: 'window', x: 0, y: 0, w: 1920, h: 1080, maximized: true, monitor: 0 },
+    ];
+    const a = buildSurfaces(rects).find(s => s.id === 'a');
+    equal(a.exposed, false, 'fully covered');
+    equal(a.covered.length, 1, 'one segment');
+    equal(a.covered[0][0], 0, 'covers from the left edge');
+    equal(a.covered[0][1], 500, 'covers to the right edge');
+});
+
 test('maximized windows are not surfaces', () => {
     const rects = [
         { id: 'a', kind: 'window', x: 0, y: 0, w: 500, h: 500, maximized: true, monitor: 0 },

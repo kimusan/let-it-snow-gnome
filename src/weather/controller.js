@@ -106,6 +106,13 @@ export class WeatherController {
                 if (!this._overviewVisible &&
                     Math.abs(s.w - entry.profile.width) > 2)
                     entry.profile.resizeTo(s.w);
+                // Snow under a window that slid over the edge is
+                // scraped off: the overlay draws above all windows, so
+                // keeping it would float it over the occluder. Falling
+                // flakes never re-supply covered segments - they hit
+                // the occluder's top edge first.
+                if (!this._overviewVisible && s.covered && s.covered.length > 0)
+                    this._scrapeCovered(entry, s.covered);
             } else {
                 this._profiles.set(s.id, {
                     surface: s,
@@ -116,6 +123,22 @@ export class WeatherController {
         for (const id of [...this._profiles.keys()]) {
             if (!next.has(id))
                 this.onSurfaceRemoved(id);
+        }
+    }
+
+    _scrapeCovered(entry, covered) {
+        for (const [lo, hi] of covered) {
+            const flakes = entry.profile.detachRange(lo, hi, 0, 120);
+            for (const f of flakes) {
+                this._particles.spawn(
+                    ParticleType.SNOW,
+                    entry.surface.x + f.x,
+                    entry.surface.y + f.y,
+                    f.vx,
+                    f.vy,
+                    { force: true }
+                );
+            }
         }
     }
 

@@ -133,6 +133,35 @@ test('tick exceptions are counted, not thrown', () => {
     ok(renderer.clearCount >= 1, 'renderer was cleared on self-disable');
 });
 
+test('occluded pile segments are scraped off', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    const profile = renderer.profiles.get('win1');
+    const before = profile.totalSnow();
+    ok(before > 0, 'pile exists before occlusion');
+    // Another window slides over the left half of win1.
+    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 250]] }]);
+    const after = profile.totalSnow();
+    ok(after < before, `covered snow shed, got ${after} vs ${before}`);
+    ok(after > 0, 'snow outside the covered range survives');
+    controller.tick(33);
+    ok(renderer.particleCount > 0, 'scraped snow became free flakes');
+});
+
+test('overview freezes occlusion scraping', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    const before = renderer.profiles.get('win1').totalSnow();
+    controller.setOverviewVisible(true);
+    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 250]] }]);
+    equal(renderer.profiles.get('win1').totalSnow(), before,
+        'no scraping while the overview is visible');
+});
+
 test('weather-enabled false clears and freezes the weather', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);

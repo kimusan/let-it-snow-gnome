@@ -76,6 +76,26 @@ test('resize preserves mass at the far edge', () => {
         `far-edge mass preserved when shrinking, got ${p.totalSnow()}`);
 });
 
+test('detachRange sheds only the covered columns and wipes water', () => {
+    const p = new DepthProfile({ width: 600, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(100, 10);
+    p.addSnow(300, 10);
+    p.addSnow(500, 10);
+    p.addWater(300, 3);
+    const before = p.totalSnow();
+    const flakes = p.detachRange(250, 350, 0, 100);
+    // Only the column at x=300 held snow in the range; empty covered
+    // columns must not produce phantom flakes.
+    equal(flakes.length, 1, `one flake for one snowy covered column, got ${flakes.length}`);
+    equal(flakes[0].amount, 10, 'flake carries the full column');
+    equal(p.totalSnow(), before - 10, 'only the covered column shed');
+    equal(p.heightAt(100), 10, 'snow left of the range survives');
+    equal(p.heightAt(500), 10, 'snow right of the range survives');
+    equal(p.heightAt(300), 0, 'covered column emptied');
+    equal(p.waterHeightAt(300), 0, 'water in the covered column wiped');
+    ok(flakes[0].y <= 0 && flakes[0].amount > 0, 'flake starts above the edge line');
+});
+
 test('resize preserves mass and resamples columns', () => {
     const p = new DepthProfile({ width: 600, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
     p.addSnow(100, 20);

@@ -284,6 +284,42 @@ export class DepthProfile {
     }
 
     /**
+     * Scrape off every column overlapping [x0, x1] (a window moved over
+     * the pile). Unlike detach() this is all-or-nothing per column and
+     * also wipes the water field there; the snow returns as loose
+     * flakes so it visibly falls away. Coordinates are profile-local.
+     */
+    detachRange(x0, x1, vx, vy) {
+        const flakes = [];
+        if (!(x1 > x0))
+            return flakes;
+        const cols = this._columns;
+        const res = this.resolution;
+        const half = res / 2;
+        for (let i = 0; i < this._n; i++) {
+            const colLo = i * res - half;
+            if (colLo + res <= x0 || colLo >= x1)
+                continue;
+            this._water[i] = 0;
+            if (cols[i] <= 0)
+                continue;
+            const amount = cols[i];
+            cols[i] = 0;
+            const jitter = (Math.random() - 0.5) * 120;
+            flakes.push({
+                x: this.columnX(i),
+                y: -amount,
+                vx: Math.max(-MAX_FLAKE_SPEED, Math.min(MAX_FLAKE_SPEED, vx + jitter)),
+                vy: Math.max(-MAX_FLAKE_SPEED, Math.min(MAX_FLAKE_SPEED, vy)),
+                amount,
+            });
+        }
+        if (flakes.length > 0 || x1 > x0)
+            this.isDirty = true;
+        return flakes;
+    }
+
+    /**
      * Turn a fraction (0..1) of the profile into loose flakes carrying
      * the given impulse (window velocity), clamped to MAX_FLAKE_SPEED.
      * Flake y is profile-local: negative means above the edge line.

@@ -47,6 +47,10 @@ export function buildSurfaces(rects) {
             w: r.w,
             h: r.h,
             exposed,
+            // Top-edge segments hidden behind windows stacked above,
+            // in surface-local x coordinates: pile snow there must be
+            // scraped off, since the overlay draws above all windows.
+            covered: covered.map(([lo, hi]) => [lo - r.x, hi - r.x]),
             monitor: r.monitor,
         });
     }
