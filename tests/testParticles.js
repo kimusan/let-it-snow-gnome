@@ -46,6 +46,42 @@ test('huge dt stays finite and substepped', () => {
     }
 });
 
+test('wind-blown flakes that leave the screen die', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    const bounds = { minX: 0, maxX: 1920, maxY: 1080 };
+    // Spawn near the left edge with a strong leftward wind.
+    system.spawn(ParticleType.SNOW, 5, 10, 0, 0);
+    const gale = { vx: -600, vy: 0 };
+    for (let i = 0; i < 60; i++)
+        system.step(100, gale, [GROUND], bounds);
+    equal(system.size(), 0, 'flakes blown past the screen edge are culled');
+});
+
+test('flakes within bounds survive', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    const bounds = { minX: 0, maxX: 1920, maxY: 1080 };
+    system.spawn(ParticleType.SNOW, 500, 10, 0, 0);
+    const calm = { vx: 0, vy: 0 };
+    for (let i = 0; i < 5; i++)
+        system.step(100, calm, [GROUND], bounds);
+    equal(system.size(), 1, 'in-bounds flake still alive');
+});
+
+test('forced spawn evicts the oldest particle when full', () => {
+    const system = new ParticleSystem({ budget: 3 });
+    system.spawn(ParticleType.SNOW, 10, 10, 0, 0);
+    system.step(2000, CALM, [GROUND]); // ages the first particle via life
+    system.spawn(ParticleType.SNOW, 20, 10, 0, 0);
+    system.spawn(ParticleType.SNOW, 30, 10, 0, 0);
+    equal(system.size(), 3, 'budget full');
+    equal(system.spawn(ParticleType.SNOW, 40, 10, 0, 0), false, 'normal spawn refused');
+    equal(system.spawn(ParticleType.SNOW, 99, 10, 0, 0, { force: true }), true, 'forced spawn succeeds');
+    equal(system.size(), 3, 'still at budget');
+    const newXs = system.particles.filter(p => p.active).map(p => p.x).sort((a, b) => a - b);
+    equal(newXs.includes(99), true, 'the forced particle is alive');
+    equal(newXs.includes(10), false, 'the oldest particle was evicted');
+});
+
 test('dead particles are recycled, not allocated', () => {
     const system = new ParticleSystem({ budget: 10 });
     let highWater = 0;

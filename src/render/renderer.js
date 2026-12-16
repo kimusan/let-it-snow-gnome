@@ -1,0 +1,63 @@
+// Pure module: no gi:// imports, runs under plain gjs.
+//
+// The renderer interface everything draws through. A production
+// renderer implements:
+//
+//   beginFrame(dtMs)                     - start of a tick's draw phase
+//   drawParticles(particles)              - active particles (pool array;
+//                                           filter by .active)
+//   syncSurfaces(surfaceMap)              - Map<id, {rect, profile}>;
+//                                           reconcile actors to this set
+//   drawProfile(id, profile)              - profile changed, redraw it
+//   endFrame()                            - end of the draw phase
+//   clear()                               - remove everything (disable /
+//                                           self-disable)
+//
+// NullRenderer records calls so the controller can be tested without
+// the shell; it is also the reference implementation of the contract.
+
+export class NullRenderer {
+    constructor() {
+        this.profiles = new Map();
+        this.beginCount = 0;
+        this.endCount = 0;
+        this.clearCount = 0;
+        this.particleCount = 0;
+        this.throwInDraw = false;
+    }
+
+    beginFrame() {
+        this.beginCount++;
+    }
+
+    drawParticles(particles) {
+        if (this.throwInDraw)
+            throw new Error('injected draw failure');
+        this.particleCount = particles.filter(p => p.active).length;
+    }
+
+    syncSurfaces(surfaceMap) {
+        for (const id of surfaceMap.keys()) {
+            if (!this.profiles.has(id))
+                this.profiles.set(id, surfaceMap.get(id).profile);
+        }
+        for (const id of [...this.profiles.keys()]) {
+            if (!surfaceMap.has(id))
+                this.profiles.delete(id);
+        }
+    }
+
+    drawProfile(id, profile) {
+        this.profiles.set(id, profile);
+    }
+
+    endFrame() {
+        this.endCount++;
+    }
+
+    clear() {
+        this.clearCount++;
+        this.profiles.clear();
+        this.particleCount = 0;
+    }
+}

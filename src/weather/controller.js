@@ -1,0 +1,232 @@
+// Pure module: no gi:// imports, runs under plain gjs.
+
+import { WindModel } from './wind.js';
+import { ParticleSystem, ParticleType } from './particles.js';
+import { DepthProfile } from './accumulation.js';
+
+// Spawn rate (particles per second) at a 1920 px wide spawn rect,
+// scaled by actual width. Tuning constants; watchdog caps the total.
+const INTENSITY_SPAWNS_PER_SEC = { light: 10, medium: 40, heavy: 120 };
+const REFERENCE_WIDTH = 1920;
+// How much depth one landing adds to a profile column (px).
+const SNOW_PER_FLAKE = 1.0;
+const WATER_PER_DROP = 0.4;
+// Upper bound on one tick's dt: suspend/resume must not explode the
+// simulation; longer gaps simply lose time.
+const MAX_TICK_MS = 250;
+// Failures tolerated before the effect disables itself.
+const MAX_FAILURES = 3;
+
+/**
+ * Owns the whole simulation: wind, particles, per-surface profiles.
+ * Pure - the shell glue calls tick() from a timer and forwards window
+ * events; the renderer is injected. Every tick is exception-contained:
+ * after MAX_FAILURES the controller sets .failed and stops doing work.
+ */
+export class WeatherController {
+    constructor({ renderer, settings, spawnRects }) {
+        this._renderer = renderer;
+        this._settings = { ...settings };
+        this._spawnRects = spawnRects.map(r => ({ ...r }));
+        this._wind = this._makeWind();
+        this._particles = new ParticleSystem({ budget: this._settings.budget });
+        this._profiles = new Map(); // surfaceId -> { surface, profile }
+        this._pausedMonitors = new Set();
+        this._spawnAcc = new Array(this._spawnRects.length).fill(0);
+        this._failures = 0;
+        this.failed = false;
+    }
+
+    _makeWind() {
+        const s = this._settings;
+        return new WindModel({
+            strength: s.windStrength,
+            directionMode: s.windDirectionMode,
+            directionDeg: s.windDirection,
+            gusts: s.gusts,
+            seed: 1,
+        });
+    }
+
+    applySettings(snapshot) {
+        this._settings = { ...snapshot };
+        this._wind = this._makeWind();
+        this._particles.setBudget(snapshot.budget);
+    }
+
+    setPaused(monitorIndex, paused) {
+        if (paused)
+            this._pausedMonitors.add(monitorIndex);
+        else
+            this._pausedMonitors.delete(monitorIndex);
+    }
+
+    onSurfacesChanged(surfaces) {
+        const next = new Set(surfaces.map(s => s.id));
+        for (const s of surfaces) {
+            if (this._profiles.has(s.id)) {
+                // Geometry (position) follows the surface; profile width
+                // is fixed at creation - v1 ignores window resizes.
+                this._profiles.get(s.id).surface = s;
+            } else {
+                this._profiles.set(s.id, {
+                    surface: s,
+                    profile: new DepthProfile({ width: s.w }),
+                });
+            }
+        }
+        for (const id of [...this._profiles.keys()]) {
+            if (!next.has(id))
+                this.onSurfaceRemoved(id);
+        }
+    }
+
+    onSurfaceRemoved(id) {
+        const entry = this._profiles.get(id);
+        if (!entry)
+            return;
+        // Piles never vanish with the window: the snow drops as flakes.
+        if (this._settings.collectOnWindows && entry.profile.totalSnow() > 0) {
+            const flakes = entry.profile.detach(1, 0, 0);
+            for (const f of flakes) {
+                this._particles.spawn(
+                    ParticleType.SNOW,
+                    entry.surface.x + f.x,
+                    entry.surface.y + f.y,
+                    f.vx,
+                    f.vy,
+                    { force: true }
+                );
+            }
+        }
+        this._profiles.delete(id);
+    }
+
+    onFreeEvent(event, entry) {
+        if (event.type === 'fall-off') {
+            this._particles.spawn(
+                ParticleType.SNOW,
+                entry.surface.x + event.x,
+                entry.surface.y - entry.profile.heightAt(event.x),
+                event.vx,
+                event.vy,
+                { force: true }
+            );
+        } else if (event.type === 'drip') {
+            this._particles.spawn(
+                ParticleType.RAIN,
+                entry.surface.x + event.x,
+                entry.surface.y + entry.surface.h,
+                event.vx,
+                0,
+                { force: true }
+            );
+        }
+    }
+
+    tick(dtMs) {
+        if (this.failed)
+            return;
+        try {
+            this._tickInner(dtMs);
+        } catch (e) {
+            this._failures++;
+            console.warn(`[let-it-snow] tick failed (${this._failures}/${MAX_FAILURES}): ${e}`);
+            if (this._failures >= MAX_FAILURES) {
+                this.failed = true;
+                try {
+                    this._renderer.clear();
+                } catch (e2) {
+                    console.warn(`[let-it-snow] clear after failure also failed: ${e2}`);
+                }
+            }
+        }
+    }
+
+    _tickInner(dtMsRaw) {
+        if (!Number.isFinite(dtMsRaw) || dtMsRaw <= 0)
+            return;
+        const dtMs = Math.min(dtMsRaw, MAX_TICK_MS);
+        const dt = dtMs / 1000;
+        const s = this._settings;
+
+        this._wind.update(dtMs);
+
+        // Spawn from each non-paused monitor's rect.
+        const type = s.type === 'rain' ? ParticleType.RAIN : ParticleType.SNOW;
+        const rate = INTENSITY_SPAWNS_PER_SEC[s.intensity] || INTENSITY_SPAWNS_PER_SEC.medium;
+        for (let i = 0; i < this._spawnRects.length; i++) {
+            const rect = this._spawnRects[i];
+            if (this._pausedMonitors.has(rect.monitor))
+                continue;
+            this._spawnAcc[i] += rate * (rect.w / REFERENCE_WIDTH) * dt;
+            while (this._spawnAcc[i] >= 1) {
+                const spawned = this._particles.spawn(
+                    type,
+                    rect.x + Math.random() * rect.w,
+                    rect.y + Math.random() * Math.min(rect.h, 40),
+                    0,
+                    0
+                );
+                this._spawnAcc[i] -= 1;
+                if (!spawned) {
+                    this._spawnAcc[i] = 0; // budget full; drop the backlog
+                    break;
+                }
+            }
+        }
+
+        // Colliders: window/panel/icon surfaces plus a ground per monitor.
+        const colliders = [];
+        for (const entry of this._profiles.values())
+            colliders.push(entry.surface);
+        for (let i = 0; i < this._spawnRects.length; i++) {
+            const r = this._spawnRects[i];
+            colliders.push({ id: `ground-${i}`, x: r.x, y: r.y + r.h, w: r.w, exposed: true });
+        }
+
+        // Culling bounds: the union of all spawn rects. Flakes blown off
+        // the screen die instead of living forever and starving the pool.
+        const bounds = this._spawnRects.length > 0 ? {
+            minX: Math.min(...this._spawnRects.map(r => r.x)),
+            maxX: Math.max(...this._spawnRects.map(r => r.x + r.w)),
+            maxY: Math.max(...this._spawnRects.map(r => r.y + r.h)),
+        } : null;
+
+        this._particles.step(dtMs, this._wind.velocity, colliders, bounds);
+
+        if (s.collectOnWindows) {
+            for (const landing of this._particles.landings) {
+                const entry = this._profiles.get(landing.surfaceId);
+                if (entry)
+                    entry.profile.addSnow(landing.x - entry.surface.x, SNOW_PER_FLAKE);
+            }
+            for (const splash of this._particles.splashes) {
+                const entry = this._profiles.get(splash.surfaceId);
+                if (entry)
+                    entry.profile.addWater(splash.x - entry.surface.x, WATER_PER_DROP);
+            }
+        }
+
+        for (const entry of this._profiles.values()) {
+            const events = entry.profile.step(dtMs, this._wind.velocity.vx);
+            for (const e of events)
+                this.onFreeEvent(e, entry);
+        }
+
+        // Draw phase.
+        const surfaceMap = new Map();
+        for (const [id, entry] of this._profiles)
+            surfaceMap.set(id, { rect: entry.surface, profile: entry.profile });
+        this._renderer.beginFrame(dtMs);
+        this._renderer.syncSurfaces(surfaceMap);
+        this._renderer.drawParticles(this._particles.particles);
+        for (const [id, entry] of this._profiles) {
+            if (entry.profile.isDirty) {
+                this._renderer.drawProfile(id, entry.profile);
+                entry.profile.clearDirty();
+            }
+        }
+        this._renderer.endFrame();
+    }
+}

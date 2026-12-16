@@ -40,9 +40,21 @@ export class ParticleSystem {
         this._splashes = [];
     }
 
-    spawn(type, x, y, vx, vy) {
-        if (this._activeCount >= this._budget)
-            return false;
+    spawn(type, x, y, vx, vy, { force = false } = {}) {
+        if (this._activeCount >= this._budget) {
+            if (!force)
+                return false;
+            // Event flakes (fall-off, shake-off, close-drop) must never
+            // vanish with a full budget: evict the oldest active particle.
+            let oldest = null;
+            for (const p of this._pool) {
+                if (p.active && (oldest === null || p.life > oldest.life))
+                    oldest = p;
+            }
+            if (oldest === null)
+                return false;
+            this._kill(oldest);
+        }
         let idx;
         if (this._free.length > 0) {
             idx = this._free.pop();
@@ -100,7 +112,7 @@ export class ParticleSystem {
         this._free.push(this._pool.indexOf(p));
     }
 
-    step(dtMs, wind, surfaces) {
+    step(dtMs, wind, surfaces, bounds) {
         this._landings.length = 0;
         this._splashes.length = 0;
         if (!Number.isFinite(dtMs) || dtMs <= 0)
@@ -109,10 +121,21 @@ export class ParticleSystem {
         const wx = wind ? wind.vx : 0;
         const wy = wind ? wind.vy : 0;
         const dt = dtMs / 1000;
+        // Culling margin around the screen bounds: flakes blown just past
+        // the edge get a moment to come back; ones far outside die.
+        const margin = 64;
 
         for (const p of this._pool) {
             if (!p.active)
                 continue;
+
+            if (bounds) {
+                if (p.x < bounds.minX - margin || p.x > bounds.maxX + margin ||
+                    p.y > bounds.maxY + margin) {
+                    this._kill(p);
+                    continue;
+                }
+            }
 
             const isRain = p.type === ParticleType.RAIN;
             const drag = isRain ? RAIN_DRAG : SNOW_DRAG;
