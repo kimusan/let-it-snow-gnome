@@ -3,6 +3,7 @@
 import { WindModel } from './wind.js';
 import { ParticleSystem, ParticleType } from './particles.js';
 import { DepthProfile } from './accumulation.js';
+import { shakeIntensity } from './shakeoff.js';
 
 // Spawn rate (particles per second) at a 1920 px wide spawn rect,
 // scaled by actual width. Tuning constants; watchdog caps the total.
@@ -102,8 +103,35 @@ export class WeatherController {
         this._profiles.delete(id);
     }
 
-    onFreeEvent(event, entry) {
-        if (event.type === 'fall-off') {
+    /**
+     * Shake-off: a window moving faster than the shake threshold sheds a
+     * proportional fraction of its pile, as flakes carrying the window's
+     * velocity. No-op for surfaces that do not exist or speeds below the
+     * threshold; fully disabled when the shakeoff setting is off.
+     */
+    applyWindowMotion(id, { vx = 0, vy = 0, speed = 0 } = {}) {
+        if (this.failed || !this._settings.shakeoff)
+            return;
+        const intensity = shakeIntensity(speed);
+        if (intensity <= 0)
+            return;
+        const entry = this._profiles.get(id);
+        if (!entry || entry.profile.totalSnow() <= 0)
+            return;
+        const flakes = entry.profile.detach(intensity, vx, vy);
+        for (const f of flakes) {
+            this._particles.spawn(
+                ParticleType.SNOW,
+                entry.surface.x + f.x,
+                entry.surface.y + f.y,
+                f.vx,
+                f.vy,
+                { force: true }
+            );
+        }
+    }
+
+    onFreeEvent(event, entry) {        if (event.type === 'fall-off') {
             this._particles.spawn(
                 ParticleType.SNOW,
                 entry.surface.x + event.x,

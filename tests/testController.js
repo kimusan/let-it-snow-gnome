@@ -5,7 +5,7 @@ import { NullRenderer } from '../src/render/renderer.js';
 const SNOW_SETTINGS = {
     enabled: true,
     type: 'snow',
-    intensity: 'heavy',
+    intensity: 'light',
     windStrength: 0,
     windDirectionMode: 'fixed',
     windDirection: 0,
@@ -32,11 +32,50 @@ function makeController(renderer, settings = SNOW_SETTINGS) {
 test('snow lands and grows a profile', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);
-    for (let i = 0; i < 60; i++)
+    for (let i = 0; i < 300; i++)
         controller.tick(250);
     const profile = renderer.profiles.get('win1');
     ok(profile, 'renderer saw the profile');
     ok(profile.totalSnow() > 0, `profile accumulated snow, got ${profile.totalSnow()}`);
+});
+
+test('fast window motion sheds snow', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 300; i++)
+        controller.tick(250);
+    const before = renderer.profiles.get('win1').totalSnow();
+    ok(before > 5, `pile exists before shaking, got ${before}`);
+    const particleCountBefore = renderer.particleCount;
+    controller.applyWindowMotion('win1', { vx: 1500, vy: 0, speed: 2000 });
+    controller.tick(33);
+    const after = renderer.profiles.get('win1').totalSnow();
+    ok(after < before, `pile shrank from ${before} to ${after}`);
+    ok(renderer.particleCount > particleCountBefore, 'shed snow became free flakes');
+});
+
+test('slow window motion sheds nothing', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 300; i++)
+        controller.tick(250);
+    const before = renderer.profiles.get('win1').totalSnow();
+    controller.applyWindowMotion('win1', { vx: 50, vy: 10, speed: 100 });
+    controller.tick(33);
+    const after = renderer.profiles.get('win1').totalSnow();
+    ok(Math.abs(after - before) < 0.001, `pile unchanged (${before} -> ${after})`);
+});
+
+test('shake-off setting off disables shedding', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer, { ...SNOW_SETTINGS, shakeoff: false });
+    for (let i = 0; i < 300; i++)
+        controller.tick(250);
+    const before = renderer.profiles.get('win1').totalSnow();
+    controller.applyWindowMotion('win1', { vx: 1500, vy: 0, speed: 2000 });
+    controller.tick(33);
+    const after = renderer.profiles.get('win1').totalSnow();
+    ok(Math.abs(after - before) < 0.001, 'no shedding when shakeoff disabled');
 });
 
 test('tick exceptions are counted, not thrown', () => {
