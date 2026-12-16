@@ -34,6 +34,8 @@ export class WeatherController {
         this._profiles = new Map(); // surfaceId -> { surface, profile }
         this._pausedMonitors = new Set();
         this._spawnAcc = new Array(this._spawnRects.length).fill(0);
+        // Reused per-tick scratch (no hot-loop allocations).
+        this._colliders = [];
         this._failures = 0;
         this.failed = false;
     }
@@ -225,7 +227,8 @@ export class WeatherController {
         }
 
         // Colliders: window/panel/icon surfaces plus a ground per monitor.
-        const colliders = [];
+        const colliders = this._colliders;
+        colliders.length = 0;
         for (const entry of this._profiles.values())
             colliders.push(entry.surface);
         for (let i = 0; i < this._spawnRects.length; i++) {

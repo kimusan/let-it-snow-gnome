@@ -33,6 +33,10 @@ export class DepthProfile {
         this._n = Math.max(2, Math.ceil(width / resolution) + 1);
         this._columns = new Float64Array(this._n);
         this._water = new Float64Array(this._n);
+        // Reused scratch buffers: step() runs per tick per surface, so it
+        // must not allocate (global constraint: no hot-loop allocations).
+        this._transfers = new Float64Array(this._n);
+        this._events = [];
         this._leftFlow = 0;
         this._rightFlow = 0;
         this._dripCarry = [0, 0]; // [left, right]
@@ -123,7 +127,8 @@ export class DepthProfile {
      * direction. Returns events: { type: 'fall-off', x, amount, vx, vy }.
      */
     step(dtMs, windVx) {
-        const events = [];
+        const events = this._events;
+        events.length = 0;
         if (!Number.isFinite(dtMs) || dtMs <= 0)
             return events;
         const dt = dtMs / 1000;
@@ -151,8 +156,9 @@ export class DepthProfile {
         }
 
         // Slump: compute transfers from a snapshot so ordering does not
-        // bias direction, then apply.
-        const transfers = new Float64Array(n);
+        // bias direction, then apply. The transfer buffer is reused.
+        const transfers = this._transfers;
+        transfers.fill(0);
         let anyTransfer = false;
         for (let i = 0; i < n - 1; i++) {
             const a = cols[i];
@@ -187,35 +193,34 @@ export class DepthProfile {
 
         // Water side flow: decays over time and emits drip events. A
         // fractional carry makes the emission rate deterministic.
-        const sides = [
-            { flow: this._leftFlow, x: 0, sign: -1 },
-            { flow: this._rightFlow, x: this.width, sign: 1 },
-        ];
         for (let s = 0; s < 2; s++) {
-            const side = sides[s];
-            if (side.flow <= 0) {
+            const isLeft = s === 0;
+            let flow = isLeft ? this._leftFlow : this._rightFlow;
+            const x = isLeft ? 0 : this.width;
+            const sign = isLeft ? -1 : 1;
+            if (flow <= 0) {
                 this._dripCarry[s] = 0;
                 continue;
             }
-            this._dripCarry[s] += side.flow * DRIP_RATE * dt;
-            while (this._dripCarry[s] >= 1 && side.flow > 0) {
-                const amount = Math.min(side.flow, DRIP_AMOUNT);
-                side.flow -= amount;
+            this._dripCarry[s] += flow * DRIP_RATE * dt;
+            while (this._dripCarry[s] >= 1 && flow > 0) {
+                const amount = Math.min(flow, DRIP_AMOUNT);
+                flow -= amount;
                 this._dripCarry[s] -= 1;
                 events.push({
                     type: 'drip',
-                    x: side.x,
+                    x,
                     amount,
-                    vx: side.sign * 30,
+                    vx: sign * 30,
                     vy: 200,
                 });
                 this.isDirty = true;
             }
-            const decayed = side.flow * Math.max(0, 1 - FLOW_DECAY * dt);
-            if (s === 0)
-                this._leftFlow = decayed;
+            flow *= Math.max(0, 1 - FLOW_DECAY * dt);
+            if (isLeft)
+                this._leftFlow = flow;
             else
-                this._rightFlow = decayed;
+                this._rightFlow = flow;
         }
 
         return events;
