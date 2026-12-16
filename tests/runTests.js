@@ -2,6 +2,7 @@ import System from 'system';
 import { runAll, exitCode } from './harness.js';
 
 import './testHarness.js';
+import './testWind.js';
 
 const result = runAll();
 console.log(`PASS ${result.passed}/${result.total}`);
