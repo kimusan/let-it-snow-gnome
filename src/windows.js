@@ -22,6 +22,7 @@ export class WindowTracker {
         this._lastPositions = new Map(); // id -> {x, y, t}
         this._velocities = new Map(); // id -> {vx, vy, speed}
         this._started = false;
+        this._lastOverviewVisible = false;
     }
 
     start() {
@@ -39,7 +40,7 @@ export class WindowTracker {
         // actor; it stays visible outside the overview on Ubuntu.
         try {
             const dash = Main.overview.dash;
-            if (dash && dash.get_stage()) {
+            if (dash && dash.get_stage() && dash.visible) {
                 const [x, y] = dash.get_transformed_position();
                 const [w, h] = dash.get_transformed_size();
                 if (w > 0 && h > 0 && y > 0)
@@ -72,7 +73,22 @@ export class WindowTracker {
     }
 
     _windowRect(win) {
-        const rect = win.get_frame_rect();
+        let x, y, w, h;
+        if (Main.overview.visible) {
+            // In the overview the shell reparents the real window actor
+            // into the preview; transformed geometry is the on-screen
+            // thumbnail rect (see docs/superpowers/notes/overview-geometry.md).
+            const actor = win.get_compositor_private();
+            if (actor) {
+                [x, y] = actor.get_transformed_position();
+                [w, h] = actor.get_transformed_size();
+            } else {
+                ({ x, y, width: w, height: h } = win.get_frame_rect());
+            }
+        } else {
+            ({ x, y, width: w, height: h } = win.get_frame_rect());
+        }
+        const rect = { x, y, width: w, height: h };
         const monitor = this._monitorIndexAt(
             rect.x + rect.width / 2,
             rect.y + rect.height / 2
@@ -85,11 +101,12 @@ export class WindowTracker {
         return {
             id: `win-${win.get_id()}`,
             kind: 'window',
-            x: rect.x,
-            y: rect.y,
-            w: rect.width,
-            h: rect.height,
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            w: Math.round(rect.width),
+            h: Math.round(rect.height),
             maximized,
+            fullscreen: win.is_fullscreen(),
             monitor,
         };
     }
@@ -119,6 +136,18 @@ export class WindowTracker {
         if (!this._started)
             return { rects: [], velocities: this._velocities };
 
+        // Overview transitions move windows to thumbnails at high speed;
+        // treating that as user motion would shake every pile off during
+        // overview open/close (pile continuity is a hard requirement).
+        // So: no velocities while the overview is up, and a clean
+        // baseline on the first sample after it closes.
+        const overviewVisible = Main.overview.visible;
+        if (overviewVisible !== this._lastOverviewVisible) {
+            this._lastPositions.clear();
+            this._velocities.clear();
+            this._lastOverviewVisible = overviewVisible;
+        }
+
         const rects = [];
         for (const win of this._eligibleWindows())
             rects.push(this._windowRect(win));
@@ -131,7 +160,7 @@ export class WindowTracker {
         const now = Date.now();
         const seen = new Set();
         for (const r of rects) {
-            if (r.kind !== 'window')
+            if (r.kind !== 'window' || overviewVisible)
                 continue;
             seen.add(r.id);
             const last = this._lastPositions.get(r.id);

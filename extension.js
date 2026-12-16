@@ -34,6 +34,10 @@ export default class LetItSnowExtension extends Extension {
 
         this._tracker = new WindowTracker();
         this._lastSurfaceIds = new Set();
+        this._fullscreenPauseMode = snapshot(this._settings).fullscreenPause;
+        this._settings.connect('changed::fullscreen-pause', () => {
+            this._fullscreenPauseMode = this._settings.get_string('fullscreen-pause');
+        });
 
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
             if (this._controller.failed) {
@@ -54,6 +58,9 @@ export default class LetItSnowExtension extends Extension {
         const { rects, velocities } = this._tracker.sample();
         const surfaces = buildSurfaces(rects);
 
+        // Fullscreen pause (per-monitor default; global/never via settings).
+        this._applyFullscreenPause(rects);
+
         // Surface set changes: drop piles of vanished windows as flakes.
         const nextIds = new Set(surfaces.map(s => s.id));
         for (const id of this._lastSurfaceIds) {
@@ -63,14 +70,32 @@ export default class LetItSnowExtension extends Extension {
         this._lastSurfaceIds = nextIds;
         this._controller.onSurfacesChanged(surfaces);
 
-        // Shake-off: fast window motion sheds its snow (task 11 wires the
-        // controller method; velocities are collected here).
-        if (this._controller.applyWindowMotion) {
-            for (const [id, v] of velocities)
-                this._controller.applyWindowMotion(id, v);
-        }
+        // Shake-off: fast window motion sheds its snow.
+        for (const [id, v] of velocities)
+            this._controller.applyWindowMotion(id, v);
 
         this._controller.tick(TICK_MS);
+    }
+
+    _applyFullscreenPause(rects) {
+        const mode = this._fullscreenPauseMode;
+        const monitors = Main.layoutManager.monitors;
+        let anyFullscreen = false;
+        const fullscreenMonitors = new Set();
+        for (const r of rects) {
+            if (r.kind !== 'window' || !r.fullscreen)
+                continue;
+            anyFullscreen = true;
+            fullscreenMonitors.add(r.monitor);
+        }
+        for (let i = 0; i < monitors.length; i++) {
+            let paused = false;
+            if (mode === 'per-monitor')
+                paused = fullscreenMonitors.has(i);
+            else if (mode === 'global')
+                paused = anyFullscreen;
+            this._controller.setPaused(i, paused);
+        }
     }
 
     disable() {
