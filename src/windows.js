@@ -24,6 +24,8 @@ export class WindowTracker {
         this._velocities = new Map(); // id -> {vx, vy, speed}
         this._started = false;
         this._lastOverviewVisible = false;
+        this._loggedWindowIds = new Set();
+        this._loggedRejectedIds = new Set();
     }
 
     start() {
@@ -95,6 +97,7 @@ export class WindowTracker {
             rect.y + rect.height / 2
         );
         const maximized = win.get_maximized() !== 0;
+        const appId = win.get_gtk_application_id() || win.get_wm_class() || '';
         return {
             id: `win-${win.get_id()}`,
             kind: 'window',
@@ -113,10 +116,12 @@ export class WindowTracker {
             desktop: isDesktopLayer({
                 maximized,
                 onAllWorkspaces: win.is_on_all_workspaces(),
-                appId: win.get_gtk_application_id() || win.get_wm_class() || '',
+                appId,
             }),
             fullscreen: win.is_fullscreen(),
             monitor,
+            appId,
+            title: win.get_title() || '',
         };
     }
 
@@ -125,15 +130,54 @@ export class WindowTracker {
         const windows = global.display.sort_windows_by_stacking(
             global.display.get_workspace_manager().get_active_workspace().list_windows()
         );
-        return windows.filter(win => {
+        const eligible = [];
+        const rejected = [];
+        for (const win of windows) {
+            let reason = null;
             if (win.get_window_type() !== Meta.WindowType.NORMAL)
-                return false;
-            if (win.get_transient_for() !== null)
-                return false;
-            if (win.minimized)
-                return false;
-            return true;
-        });
+                reason = `type=${win.get_window_type()}`;
+            else if (win.get_transient_for() !== null)
+                reason = 'transient';
+            else if (win.minimized)
+                reason = 'minimized';
+            if (reason)
+                rejected.push({ win, reason });
+            else
+                eligible.push(win);
+        }
+        return { eligible, rejected };
+    }
+
+    _describe(win) {
+        let title = '';
+        try {
+            title = win.get_title() || '';
+        } catch (e) {
+            // titles are purely informational here
+        }
+        return `"${title}" (${win.get_wm_class() || '?'})`;
+    }
+
+    _logRejected(rejected) {
+        for (const { win, reason } of rejected) {
+            const key = `${win.get_id()}:${reason}`;
+            if (this._loggedRejectedIds.has(key))
+                continue;
+            this._loggedRejectedIds.add(key);
+            console.log(`[let-it-snow] window rejected: ${this._describe(win)} reason=${reason}`);
+        }
+    }
+
+    _logNewRects(rects) {
+        for (const r of rects) {
+            if (r.kind !== 'window' || this._loggedWindowIds.has(r.id))
+                continue;
+            this._loggedWindowIds.add(r.id);
+            console.log(`[let-it-snow] window: ${r.id} "${r.title}" (${r.appId}) ` +
+                `${r.w}x${r.h}@${r.x},${r.y} maximized=${r.maximized ? 1 : 0}` +
+                ` fullscreen=${r.fullscreen ? 1 : 0} desktop=${r.desktop ? 1 : 0}` +
+                ` monitor=${r.monitor}`);
+        }
     }
 
     /**
@@ -156,12 +200,15 @@ export class WindowTracker {
         }
 
         const rects = [];
-        for (const win of this._eligibleWindows())
+        const { eligible, rejected } = this._eligibleWindows();
+        this._logRejected(rejected);
+        for (const win of eligible)
             rects.push(this._windowRect(win));
 
         const dock = this._dockRect();
         if (dock)
             rects.push(dock);
+        this._logNewRects(rects);
 
         // Velocities from position deltas (window ids only).
         const now = Date.now();
