@@ -1,0 +1,17 @@
+# AI/tooling files - never commit
+.omc/
+.superpowers/
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.aider*
+.gsv/
+.vscode/
+
+# Build artifacts
+*.zip
+schemas/gschemas.compiled
+
+# OS cruft
+.DS_Store

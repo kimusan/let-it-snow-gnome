@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.let-it-snow.weather-type">
+    <value nick="snow" value="0"/>
+    <value nick="rain" value="1"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.intensity">
+    <value nick="light" value="0"/>
+    <value nick="medium" value="1"/>
+    <value nick="heavy" value="2"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.wind-direction-mode">
+    <value nick="fixed" value="0"/>
+    <value nick="variable" value="1"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.fullscreen-pause">
+    <value nick="per-monitor" value="0"/>
+    <value nick="global" value="1"/>
+    <value nick="never" value="2"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.let-it-snow" path="/org/gnome/shell/extensions/let-it-snow/">
+    <key name="weather-enabled" type="b">
+      <default>true</default>
+      <summary>Weather enabled</summary>
+      <description>Master switch for the weather effect.</description>
+    </key>
+    <key name="weather-type" enum="org.gnome.shell.extensions.let-it-snow.weather-type">
+      <default>'snow'</default>
+      <summary>Weather type</summary>
+      <description>Which weather effect to render.</description>
+    </key>
+    <key name="intensity" enum="org.gnome.shell.extensions.let-it-snow.intensity">
+      <default>'medium'</default>
+      <summary>Intensity</summary>
+      <description>How much weather falls: spawn rate and particle budget.</description>
+    </key>
+    <key name="wind-strength" type="d">
+      <default>0.3</default>
+      <range min="0" max="1"/>
+      <summary>Wind strength</summary>
+      <description>Base wind strength from 0 (calm) to 1 (storm).</description>
+    </key>
+    <key name="wind-direction-mode" enum="org.gnome.shell.extensions.let-it-snow.wind-direction-mode">
+      <default>'variable'</default>
+      <summary>Wind direction mode</summary>
+      <description>Fixed direction or slowly drifting with changes.</description>
+    </key>
+    <key name="wind-direction" type="i">
+      <default>0</default>
+      <range min="0" max="359"/>
+      <summary>Wind direction</summary>
+      <description>Wind direction in degrees when mode is fixed (0 = east, 90 = south).</description>
+    </key>
+    <key name="gusts-enabled" type="b">
+      <default>true</default>
+      <summary>Gusts</summary>
+      <description>Occasional stronger wind bursts from varying directions.</description>
+    </key>
+    <key name="collect-on-windows" type="b">
+      <default>true</default>
+      <summary>Collect on windows</summary>
+      <description>Snow piles and water collect on exposed window edges and panels.</description>
+    </key>
+    <key name="shakeoff-enabled" type="b">
+      <default>true</default>
+      <summary>Shake off on fast movement</summary>
+      <description>Moving a window fast shakes its snow and water off.</description>
+    </key>
+    <key name="fullscreen-pause" enum="org.gnome.shell.extensions.let-it-snow.fullscreen-pause">
+      <default>'per-monitor'</default>
+      <summary>Fullscreen pause</summary>
+      <description>Pause weather when a fullscreen window appears: per monitor, globally, or never.</description>
+    </key>
+    <key name="watchdog-budget" type="i">
+      <default>400</default>
+      <range min="50" max="2000"/>
+      <summary>Particle budget</summary>
+      <description>Maximum particles; the watchdog tunes this automatically based on frame cost.</description>
+    </key>
+  </schema>
+</schemalist>

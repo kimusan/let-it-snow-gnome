@@ -1,0 +1,10 @@
+{
+    "uuid": "let-it-snow@kim.schulz.dk",
+    "name": "Let It Snow",
+    "description": "Live weather on your desktop: snow and rain that interact with your windows, panels and icons.",
+    "shell-version": [
+        "46"
+    ],
+    "settings-schema": "org.gnome.shell.extensions.let-it-snow",
+    "version": 1
+}
