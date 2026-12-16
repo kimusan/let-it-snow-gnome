@@ -67,6 +67,33 @@ test('flakes within bounds survive', () => {
     equal(system.size(), 1, 'in-bounds flake still alive');
 });
 
+test('window sides block wind-blown flakes', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    const bounds = { minX: 0, maxX: 1920, maxY: 1080 };
+    const win = { id: 'w', kind: 'window', x: 500, y: 300, w: 400, h: 300, exposed: true };
+    const ground = { id: 'ground', x: -100000, y: 1080, w: 200000, exposed: true };
+    // Flake drifting right, on a collision course with the window's left side.
+    system.spawn(ParticleType.SNOW, 480, 400, 200, 0);
+    system.step(1000, { vx: 200, vy: 0 }, [win, ground], bounds);
+    equal(system.size(), 1, 'flake survived, pinned at the wall');
+    const p = system.particles.find(q => q.active);
+    ok(p.x <= win.x, `flake stopped at the wall instead of crossing, got ${p.x}`);
+    equal(p.vx, 0, 'horizontal velocity zeroed at the wall');
+});
+
+test('flakes above the window edge pass over sides freely', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    const bounds = { minX: 0, maxX: 1920, maxY: 1080 };
+    const win = { id: 'w', kind: 'window', x: 500, y: 600, w: 400, h: 300, exposed: true };
+    const ground = { id: 'ground', x: -100000, y: 1080, w: 200000, exposed: true };
+    // Flake drifting right well above the window: must not be pinned.
+    system.spawn(ParticleType.SNOW, 480, 100, 200, 0);
+    system.step(1500, { vx: 400, vy: 0 }, [win, ground], bounds);
+    equal(system.size(), 1, 'flake passed over the window untouched');
+    const p = system.particles.find(q => q.active);
+    ok(p.x > win.x + win.w, `flake crossed the window's x-range above it, got ${p.x}`);
+});
+
 test('forced spawn evicts the oldest particle when full', () => {
     const system = new ParticleSystem({ budget: 3 });
     system.spawn(ParticleType.SNOW, 10, 10, 0, 0);

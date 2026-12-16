@@ -61,3 +61,24 @@ test('detach clamps impulse', () => {
     }
     equal(p.totalSnow(), 0, 'detach of 1 empties the profile');
 });
+
+test('resize preserves mass and resamples columns', () => {
+    const p = new DepthProfile({ width: 600, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(100, 20);
+    p.addSnow(500, 20);
+    equal(p.totalSnow(), 40, 'mass before resize');
+    p.resizeTo(1200);
+    equal(p.width, 1200, 'width updated');
+    ok(Math.abs(p.totalSnow() - 40) < 0.001, `mass preserved after resize, got ${p.totalSnow()}`);
+    // Scaled positions: snow at 100/600 maps to 200/1200.
+    ok(p.heightAt(200) > 0, 'snow resampled to scaled position');
+    ok(p.heightAt(100) < p.heightAt(200), 'old position holds less than scaled position');
+});
+
+test('resize down clamps into range', () => {
+    const p = new DepthProfile({ width: 1200, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(1190, 30); // near the right edge: scaled mass must clamp inside
+    p.resizeTo(300);
+    ok(Math.abs(p.totalSnow() - 30) < 0.001, `mass preserved when shrinking, got ${p.totalSnow()}`);
+    ok(p.heightAt(299) > 0, 'snow clamped into the smaller profile');
+});

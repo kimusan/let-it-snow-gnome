@@ -159,8 +159,30 @@ export class ParticleSystem {
 
             for (let s = 0; s < substeps; s++) {
                 const prevY = p.y;
+                const prevX = p.x;
                 p.x += p.vx * sdt;
                 p.y += p.vy * sdt;
+
+                // Side walls: a flake blown against a window's flank
+                // stops at the wall and slides down it, instead of
+                // drifting visibly across in front of the window body.
+                if (p.vx !== 0) {
+                    for (const surf of surfaces) {
+                        if (!surf.exposed || !surf.h)
+                            continue;
+                        if (p.y < surf.y || p.y >= surf.y + surf.h)
+                            continue;
+                        const left = surf.x;
+                        const right = surf.x + surf.w;
+                        if (prevX <= left && p.x > left && p.x < right) {
+                            p.x = left;
+                            p.vx = 0;
+                        } else if (prevX >= right && p.x < right && p.x > left) {
+                            p.x = right;
+                            p.vx = 0;
+                        }
+                    }
+                }
 
                 if (p.vy <= 0)
                     continue;

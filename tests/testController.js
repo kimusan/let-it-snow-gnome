@@ -156,3 +156,33 @@ test('onSurfaceRemoved spawns free flakes and forgets the profile', () => {
     ok(renderer.particleCount > before, `the pile became free flakes (${before} -> ${renderer.particleCount})`);
     ok(!renderer.profiles.has('win1'), 'profile entry is gone after removal');
 });
+
+test('window resize resamples the pile profile', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    const before = renderer.profiles.get('win1').totalSnow();
+    ok(before > 0, `pile exists before resize, got ${before}`);
+    controller.onSurfacesChanged([{ ...WIN, w: 1000 }]);
+    const profile = renderer.profiles.get('win1');
+    equal(profile.width, 1000, 'profile width follows the window');
+    ok(Math.abs(profile.totalSnow() - before) < 0.001,
+        `mass preserved across resize, got ${profile.totalSnow()} vs ${before}`);
+});
+
+test('overview freezes profile widths', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    // In the overview windows shrink to thumbnails; the piles must keep
+    // their geometry so they survive the round-trip unscaled.
+    controller.setOverviewVisible(true);
+    controller.onSurfacesChanged([{ ...WIN, w: 250 }]);
+    const profile = renderer.profiles.get('win1');
+    equal(profile.width, WIN.w, 'profile width frozen while overview is visible');
+    controller.setOverviewVisible(false);
+    controller.onSurfacesChanged([WIN]);
+    equal(profile.width, WIN.w, 'width unchanged after overview exit');
+});

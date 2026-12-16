@@ -33,6 +33,7 @@ export class WeatherController {
         this._particles = new ParticleSystem({ budget: this._settings.budget });
         this._profiles = new Map(); // surfaceId -> { surface, profile }
         this._pausedMonitors = new Set();
+        this._overviewVisible = false;
         this._spawnAcc = new Array(this._spawnRects.length).fill(0);
         // Reused per-tick scratch (no hot-loop allocations).
         this._colliders = [];
@@ -84,13 +85,26 @@ export class WeatherController {
             this._pausedMonitors.delete(monitorIndex);
     }
 
+    /**
+     * While the overview is visible windows shrink to thumbnails; pile
+     * profiles must keep their geometry so piles survive the round-trip
+     * without being resampled down and back up.
+     */
+    setOverviewVisible(visible) {
+        this._overviewVisible = !!visible;
+    }
+
     onSurfacesChanged(surfaces) {
         const next = new Set(surfaces.map(s => s.id));
         for (const s of surfaces) {
-            if (this._profiles.has(s.id)) {
-                // Geometry (position) follows the surface; profile width
-                // is fixed at creation - v1 ignores window resizes.
-                this._profiles.get(s.id).surface = s;
+            const entry = this._profiles.get(s.id);
+            if (entry) {
+                // Position follows the surface; a real width change
+                // resamples the pile mass-preservingly (window resize).
+                entry.surface = s;
+                if (!this._overviewVisible &&
+                    Math.abs(s.w - entry.profile.width) > 2)
+                    entry.profile.resizeTo(s.w);
             } else {
                 this._profiles.set(s.id, {
                     surface: s,

@@ -84,8 +84,12 @@ export default class LetItSnowExtension extends Extension {
         const { rects, velocities } = this._tracker.sample();
         const surfaces = buildSurfaces(rects);
 
-        // Fullscreen pause (per-monitor default; global/never via settings).
-        this._applyFullscreenPause(rects);
+        // Fullscreen and maximized windows pause their monitor's snow
+        // (per-monitor default; global/never via settings).
+        this._applyPause(rects);
+
+        // Pile profiles keep their geometry while windows are thumbnails.
+        this._controller.setOverviewVisible(Main.overview.visible);
 
         // Surface set changes: drop piles of vanished windows as flakes.
         const nextIds = new Set(surfaces.map(s => s.id));
@@ -107,23 +111,23 @@ export default class LetItSnowExtension extends Extension {
         this._controller.tick(dtMs ?? TICK_MS);
     }
 
-    _applyFullscreenPause(rects) {
+    _applyPause(rects) {
         const mode = this._fullscreenPauseMode;
         const monitors = Main.layoutManager.monitors;
-        let anyFullscreen = false;
-        const fullscreenMonitors = new Set();
+        let anyBlocking = false;
+        const blockingMonitors = new Set();
         for (const r of rects) {
-            if (r.kind !== 'window' || !r.fullscreen)
+            if (r.kind !== 'window' || (!r.fullscreen && !r.maximized))
                 continue;
-            anyFullscreen = true;
-            fullscreenMonitors.add(r.monitor);
+            anyBlocking = true;
+            blockingMonitors.add(r.monitor);
         }
         for (let i = 0; i < monitors.length; i++) {
             let paused = false;
             if (mode === 'per-monitor')
-                paused = fullscreenMonitors.has(i);
+                paused = blockingMonitors.has(i);
             else if (mode === 'global')
-                paused = anyFullscreen;
+                paused = anyBlocking;
             this._controller.setPaused(i, paused);
         }
     }

@@ -93,11 +93,6 @@ export class WindowTracker {
             rect.x + rect.width / 2,
             rect.y + rect.height / 2
         );
-        const m = Main.layoutManager.monitors[monitor];
-        const maximized =
-            rect.x <= m.x && rect.y <= m.y &&
-            rect.x + rect.width >= m.x + m.width &&
-            rect.y + rect.height >= m.y + m.height;
         return {
             id: `win-${win.get_id()}`,
             kind: 'window',
@@ -105,7 +100,10 @@ export class WindowTracker {
             y: Math.round(rect.y),
             w: Math.round(rect.width),
             h: Math.round(rect.height),
-            maximized,
+            // State, not geometry: the workarea excludes the top panel,
+            // so a maximized window's frame never reaches the monitor's
+            // top edge and a geometric full-monitor test misses it.
+            maximized: win.get_maximized() !== 0,
             fullscreen: win.is_fullscreen(),
             monitor,
         };

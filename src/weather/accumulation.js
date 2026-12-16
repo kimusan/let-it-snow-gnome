@@ -123,6 +123,54 @@ export class DepthProfile {
     }
 
     /**
+     * Resample the depth field for a new surface width (window resize).
+     * Mass-preserving: each old column is a bar of width `resolution`
+     * whose span is scaled to the new width and poured into the new
+     * columns by overlap fraction, so total snow and water survive the
+     * resize exactly. Out-of-range mass clamps into the edge columns.
+     */
+    resizeTo(newWidth) {
+        const w = Math.max(this.resolution, Math.round(newWidth));
+        if (w === this.width)
+            return;
+        const f = w / this.width;
+        const n2 = Math.max(2, Math.ceil(w / this.resolution) + 1);
+        const cols = new Float64Array(n2);
+        const water = new Float64Array(n2);
+        const half = this.resolution / 2;
+        for (let i = 0; i < this._n; i++) {
+            const lo = f * (i * this.resolution - half);
+            const hi = f * (i * this.resolution + half);
+            this._pour(this._columns[i], lo, hi, cols);
+            this._pour(this._water[i], lo, hi, water);
+        }
+        this.width = w;
+        this._n = n2;
+        this._columns = cols;
+        this._water = water;
+        this._transfers = new Float64Array(n2);
+        this.isDirty = true;
+    }
+
+    /** Spread one old column's contents into new columns by overlap. */
+    _pour(amount, lo, hi, target) {
+        if (amount <= 0 || hi <= lo)
+            return;
+        const res = this.resolution;
+        const half = res / 2;
+        const span = hi - lo;
+        let j = Math.max(0, Math.floor((lo + half) / res));
+        const jMax = Math.min(target.length - 1, Math.floor((hi + half - 1e-9) / res));
+        for (; j <= jMax; j++) {
+            const cellLo = j * res - half;
+            const cellHi = cellLo + res;
+            const overlap = Math.min(hi, cellHi) - Math.max(lo, cellLo);
+            if (overlap > 0)
+                target[j] += amount * (overlap / span);
+        }
+    }
+
+    /**
      * Advance slumping and edge shedding. windVx biases transfer
      * direction. Returns events: { type: 'fall-off', x, amount, vx, vy }.
      */
