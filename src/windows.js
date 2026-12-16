@@ -1,0 +1,170 @@
+import Meta from 'gi://Meta';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+/**
+ * Tracks real window and dock geometry and turns it into plain surface
+ * rects for the pure modules. Re-reads geometry every sample() call
+ * (Wayland move events are bursty and position-changed signals do not
+ * fire per-frame during interactive moves, so polling is the reliable
+ * source); stacking order comes from sort_windows_by_stacking.
+ *
+ * The top panel is deliberately never emitted, and maximized/fullscreen
+ * windows are skipped as surfaces but still occlude.
+ *
+ * Velocity: computed from consecutive samples; a window that moved
+ * farther than its monitor's width in one sample is treated as a
+ * teleport (velocity zero) rather than a supersonic fling.
+ */
+export class WindowTracker {
+    constructor({ onSurfacesChanged, onSurfaceRemoved } = {}) {
+        this._onSurfacesChanged = onSurfacesChanged || (() => {});
+        this._onSurfaceRemoved = onSurfaceRemoved || (() => {});
+        this._lastPositions = new Map(); // id -> {x, y, t}
+        this._velocities = new Map(); // id -> {vx, vy, speed}
+        this._started = false;
+    }
+
+    start() {
+        this._started = true;
+    }
+
+    stop() {
+        this._started = false;
+        this._lastPositions.clear();
+        this._velocities.clear();
+    }
+
+    _dockRect() {
+        // Ubuntu Dock (dash-to-dock): Main.overview.dash is the dock
+        // actor; it stays visible outside the overview on Ubuntu.
+        try {
+            const dash = Main.overview.dash;
+            if (dash && dash.get_stage()) {
+                const [x, y] = dash.get_transformed_position();
+                const [w, h] = dash.get_transformed_size();
+                if (w > 0 && h > 0 && y > 0)
+                    return {
+                        id: 'dock',
+                        kind: 'dock',
+                        x: Math.round(x),
+                        y: Math.round(y),
+                        w: Math.round(w),
+                        h: Math.round(h),
+                        maximized: false,
+                        monitor: this._monitorIndexAt(x + w / 2, y + h / 2),
+                    };
+            }
+        } catch (e) {
+            // dash not reachable (different dock or no dock) - no fallback
+            // rect; a wrong rectangle would hold snow in mid-air.
+        }
+        return null;
+    }
+
+    _monitorIndexAt(x, y) {
+        const monitors = Main.layoutManager.monitors;
+        for (let i = 0; i < monitors.length; i++) {
+            const m = monitors[i];
+            if (x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height)
+                return i;
+        }
+        return 0;
+    }
+
+    _windowRect(win) {
+        const rect = win.get_frame_rect();
+        const monitor = this._monitorIndexAt(
+            rect.x + rect.width / 2,
+            rect.y + rect.height / 2
+        );
+        const m = Main.layoutManager.monitors[monitor];
+        const maximized =
+            rect.x <= m.x && rect.y <= m.y &&
+            rect.x + rect.width >= m.x + m.width &&
+            rect.y + rect.height >= m.y + m.height;
+        return {
+            id: `win-${win.get_id()}`,
+            kind: 'window',
+            x: rect.x,
+            y: rect.y,
+            w: rect.width,
+            h: rect.height,
+            maximized,
+            monitor,
+        };
+    }
+
+    _eligibleWindows() {
+        // sort_windows_by_stacking returns bottom-to-top.
+        const windows = global.display.sort_windows_by_stacking(
+            global.display.get_workspace_manager().get_active_workspace().list_windows()
+        );
+        return windows.filter(win => {
+            if (!win.is_on_primary_monitor() && !win.get_monitor && false)
+                return false;
+            if (win.get_window_type() !== Meta.WindowType.NORMAL)
+                return false;
+            if (win.get_transient_for() !== null)
+                return false;
+            if (win.minimized)
+                return false;
+            return true;
+        });
+    }
+
+    /**
+     * Re-read geometry; call from the tick. Returns { rects, velocities }.
+     */
+    sample() {
+        if (!this._started)
+            return { rects: [], velocities: this._velocities };
+
+        const rects = [];
+        for (const win of this._eligibleWindows())
+            rects.push(this._windowRect(win));
+
+        const dock = this._dockRect();
+        if (dock)
+            rects.push(dock);
+
+        // Velocities from position deltas (window ids only).
+        const now = Date.now();
+        const seen = new Set();
+        for (const r of rects) {
+            if (r.kind !== 'window')
+                continue;
+            seen.add(r.id);
+            const last = this._lastPositions.get(r.id);
+            if (last) {
+                const dt = (now - last.t) / 1000;
+                if (dt > 0.001) {
+                    const m = Main.layoutManager.monitors[r.monitor];
+                    const dx = r.x - last.x;
+                    const dy = r.y - last.y;
+                    // Teleport guard: a jump larger than the monitor in
+                    // one sample is a workspace/monitor switch, not motion.
+                    if (Math.abs(dx) > m.width || Math.abs(dy) > m.height) {
+                        this._velocities.set(r.id, { vx: 0, vy: 0, speed: 0 });
+                    } else {
+                        const vx = dx / dt;
+                        const vy = dy / dt;
+                        this._velocities.set(r.id, {
+                            vx,
+                            vy,
+                            speed: Math.hypot(vx, vy),
+                        });
+                    }
+                }
+            }
+            this._lastPositions.set(r.id, { x: r.x, y: r.y, t: now });
+        }
+        for (const id of [...this._lastPositions.keys()]) {
+            if (!seen.has(id)) {
+                this._lastPositions.delete(id);
+                this._velocities.delete(id);
+            }
+        }
+
+        return { rects, velocities: this._velocities };
+    }
+}

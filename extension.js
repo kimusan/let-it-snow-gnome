@@ -3,7 +3,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { Stage } from './src/stage.js';
 import { getSettings, snapshot } from './src/settings.js';
-import { SurfaceRegistry } from './src/weather/surfaceModel.js';
+import { buildSurfaces } from './src/weather/surfaceModel.js';
+import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
 
@@ -31,15 +32,8 @@ export default class LetItSnowExtension extends Extension {
             spawnRects,
         });
 
-        // Demo mode: three synthetic windows on the primary monitor so
-        // the effect is visible before the real window tracker lands.
-        const pm = Main.layoutManager.primaryMonitor;
-        this._registry = new SurfaceRegistry();
-        this._controller.onSurfacesChanged(this._registry.update([
-            { id: 'demo1', kind: 'window', x: Math.round(pm.x + pm.width * 0.08), y: Math.round(pm.y + pm.height * 0.32), w: Math.round(pm.width * 0.3), h: Math.round(pm.height * 0.4), maximized: false, monitor: 0 },
-            { id: 'demo2', kind: 'window', x: Math.round(pm.x + pm.width * 0.52), y: Math.round(pm.y + pm.height * 0.5), w: Math.round(pm.width * 0.36), h: Math.round(pm.height * 0.34), maximized: false, monitor: 0 },
-            { id: 'demo3', kind: 'window', x: Math.round(pm.x + pm.width * 0.42), y: Math.round(pm.y + pm.height * 0.16), w: Math.round(pm.width * 0.24), h: Math.round(pm.height * 0.26), maximized: false, monitor: 0 },
-        ]).all);
+        this._tracker = new WindowTracker();
+        this._lastSurfaceIds = new Set();
 
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
             if (this._controller.failed) {
@@ -47,9 +41,36 @@ export default class LetItSnowExtension extends Extension {
                 this._timer = null;
                 return GLib.SOURCE_REMOVE;
             }
-            this._controller.tick(TICK_MS);
+            try {
+                this._tick();
+            } catch (e) {
+                console.warn(`[let-it-snow] tick glue failed: ${e}`);
+            }
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _tick() {
+        const { rects, velocities } = this._tracker.sample();
+        const surfaces = buildSurfaces(rects);
+
+        // Surface set changes: drop piles of vanished windows as flakes.
+        const nextIds = new Set(surfaces.map(s => s.id));
+        for (const id of this._lastSurfaceIds) {
+            if (!nextIds.has(id))
+                this._controller.onSurfaceRemoved(id);
+        }
+        this._lastSurfaceIds = nextIds;
+        this._controller.onSurfacesChanged(surfaces);
+
+        // Shake-off: fast window motion sheds its snow (task 11 wires the
+        // controller method; velocities are collected here).
+        if (this._controller.applyWindowMotion) {
+            for (const [id, v] of velocities)
+                this._controller.applyWindowMotion(id, v);
+        }
+
+        this._controller.tick(TICK_MS);
     }
 
     disable() {
@@ -57,8 +78,9 @@ export default class LetItSnowExtension extends Extension {
             GLib.source_remove(this._timer);
             this._timer = null;
         }
+        this._tracker?.stop();
+        this._tracker = null;
         this._controller = null;
-        this._registry = null;
         if (this._renderer) {
             this._renderer.clear();
             this._renderer = null;
