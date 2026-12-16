@@ -4,6 +4,7 @@ import { runAll, exitCode } from './harness.js';
 import './testHarness.js';
 import './testWind.js';
 import './testParticles.js';
+import './testSurfaceModel.js';
 
 const result = runAll();
 console.log(`PASS ${result.passed}/${result.total}`);
