@@ -1,0 +1,63 @@
+import { test, equal, ok } from './harness.js';
+import { DepthProfile } from '../src/weather/accumulation.js';
+
+test('addSnow raises the column', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6 });
+    p.addSnow(50, 4);
+    equal(p.heightAt(50), 4, 'column at x=50 holds the snow');
+});
+
+test('snow slumps toward lower neighbors', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 40, slopeThreshold: 1.0 });
+    p.addSnow(30, 20);
+    const before = p.totalSnow();
+    equal(before, 20, 'total before slump');
+    const events = p.step(1000, 0);
+    const afterA = p.heightAt(30);
+    const afterB = p.heightAt(36);
+    ok(afterA < 20, `tall column slumped down, got ${afterA}`);
+    ok(afterB > 0, `neighbor gained snow, got ${afterB}`);
+    ok(Math.abs(p.totalSnow() - 20) < 0.001, 'slumping preserves total mass');
+    equal(events.length, 0, 'no fall-off from a small pile');
+});
+
+test('edge overflow falls off', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 40, slopeThreshold: 1.0 });
+    p.addSnow(0, 60);
+    const events = p.step(1000, 0);
+    const edgeEvents = events.filter(e => e.type === 'fall-off' && e.x < 6);
+    ok(edgeEvents.length > 0, 'a fall-off event was emitted at the left edge');
+    ok(edgeEvents[0].amount > 0, 'event carries the shed amount');
+    ok(p.heightAt(0) < 60, 'edge column shrank');
+});
+
+test('detach removes proportional snow', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 1000, slopeThreshold: 10.0 });
+    p.addSnow(30, 30);
+    p.addSnow(60, 30);
+    equal(p.totalSnow(), 60, 'total before detach');
+    const flakes = p.detach(0.5, 100, -50);
+    ok(flakes.length > 0, 'flakes were produced');
+    const sum = flakes.reduce((acc, f) => acc + f.amount, 0);
+    ok(Math.abs(sum - 30) < 1, `flakes carry about half the snow, got ${sum}`);
+    ok(Math.abs(p.totalSnow() - 30) < 1, `profile keeps about half, got ${p.totalSnow()}`);
+    for (const f of flakes) {
+        ok(Math.abs(f.vx - 100) <= 60, `flake vx near window vx, got ${f.vx}`);
+        equal(typeof f.x, 'number', 'flake has x');
+        equal(typeof f.y, 'number', 'flake has y');
+    }
+});
+
+test('detach clamps impulse', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 1000, slopeThreshold: 10.0 });
+    p.addSnow(30, 30);
+    p.addSnow(60, 30);
+    p.addSnow(90, 30);
+    const flakes = p.detach(1, 1e9, -1e9);
+    ok(flakes.length > 0, 'flakes were produced');
+    for (const f of flakes) {
+        ok(Math.abs(f.vx) <= 1500, `flake vx clamped, got ${f.vx}`);
+        ok(Math.abs(f.vy) <= 1500, `flake vy clamped, got ${f.vy}`);
+    }
+    equal(p.totalSnow(), 0, 'detach of 1 empties the profile');
+});
