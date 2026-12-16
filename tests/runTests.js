@@ -6,6 +6,7 @@ import './testWind.js';
 import './testParticles.js';
 import './testSurfaceModel.js';
 import './testAccumulation.js';
+import './testWater.js';
 
 const result = runAll();
 console.log(`PASS ${result.passed}/${result.total}`);

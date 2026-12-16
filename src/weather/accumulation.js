@@ -7,6 +7,12 @@ const MAX_FLAKE_SPEED = 1500;
 const SLUMP_RATE = 0.5;
 // Speed at which shed snow falls when it leaves a profile edge.
 const FALL_OFF_SPEED = 100;
+// Side flow: drip emission rate (carry units per second per flow unit)
+// and how much water one drip event carries.
+const DRIP_RATE = 0.3;
+const DRIP_AMOUNT = 1.5;
+// Exponential decay of side flow per second (evaporation/soak-in).
+const FLOW_DECAY = 0.05;
 
 /**
  * A 1-D snow depth field along one surface's top edge, sampled every
@@ -18,13 +24,18 @@ const FALL_OFF_SPEED = 100;
  * (heightAt is the pile height above the edge line).
  */
 export class DepthProfile {
-    constructor({ width, resolution = 6, edgeLimit = 40, slopeThreshold = 1.0 } = {}) {
+    constructor({ width, resolution = 6, edgeLimit = 40, slopeThreshold = 1.0, waterLimit = 6 } = {}) {
         this.width = width;
         this.resolution = resolution;
         this.edgeLimit = edgeLimit;
         this.slopeThreshold = slopeThreshold;
+        this.waterLimit = waterLimit;
         this._n = Math.max(2, Math.ceil(width / resolution) + 1);
         this._columns = new Float64Array(this._n);
+        this._water = new Float64Array(this._n);
+        this._leftFlow = 0;
+        this._rightFlow = 0;
+        this._dripCarry = [0, 0]; // [left, right]
         this.isDirty = false;
     }
 
@@ -42,6 +53,40 @@ export class DepthProfile {
 
     heightAt(x) {
         return this._columns[this._index(x)];
+    }
+
+    /**
+     * Rain collection: fills the water column up to waterLimit; the
+     * overflow becomes side flow, routed proportionally toward the
+     * nearer edge.
+     */
+    addWater(x, amount) {
+        if (!Number.isFinite(amount) || amount <= 0)
+            return;
+        const i = this._index(x);
+        const room = this.waterLimit - this._water[i];
+        if (room >= amount) {
+            this._water[i] += amount;
+        } else {
+            this._water[i] = this.waterLimit;
+            const overflow = amount - Math.max(0, room);
+            const leftShare = overflow * (this.width - x) / this.width;
+            this._leftFlow += leftShare;
+            this._rightFlow += overflow - leftShare;
+        }
+        this.isDirty = true;
+    }
+
+    waterHeightAt(x) {
+        return this._water[this._index(x)];
+    }
+
+    get leftFlow() {
+        return this._leftFlow;
+    }
+
+    get rightFlow() {
+        return this._rightFlow;
     }
 
     totalSnow() {
@@ -128,6 +173,39 @@ export class DepthProfile {
             for (let i = 0; i < n; i++)
                 cols[i] += transfers[i];
             this.isDirty = true;
+        }
+
+        // Water side flow: decays over time and emits drip events. A
+        // fractional carry makes the emission rate deterministic.
+        const sides = [
+            { flow: this._leftFlow, x: 0, sign: -1 },
+            { flow: this._rightFlow, x: this.width, sign: 1 },
+        ];
+        for (let s = 0; s < 2; s++) {
+            const side = sides[s];
+            if (side.flow <= 0) {
+                this._dripCarry[s] = 0;
+                continue;
+            }
+            this._dripCarry[s] += side.flow * DRIP_RATE * dt;
+            while (this._dripCarry[s] >= 1 && side.flow > 0) {
+                const amount = Math.min(side.flow, DRIP_AMOUNT);
+                side.flow -= amount;
+                this._dripCarry[s] -= 1;
+                events.push({
+                    type: 'drip',
+                    x: side.x,
+                    amount,
+                    vx: side.sign * 30,
+                    vy: 200,
+                });
+                this.isDirty = true;
+            }
+            const decayed = side.flow * Math.max(0, 1 - FLOW_DECAY * dt);
+            if (s === 0)
+                this._leftFlow = decayed;
+            else
+                this._rightFlow = decayed;
         }
 
         return events;
