@@ -16,6 +16,11 @@ const RAIN_WIND_K = 0.15;
 const MAX_SUBSTEP_PX = 8;
 const MAX_SUBSTEPS = 5000;
 
+// Injectable randomness so tests can make spawn deterministic.
+export const Random = {
+    next: Math.random,
+};
+
 function makeParticle() {
     return { type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false };
 }
@@ -55,8 +60,7 @@ export class ParticleSystem {
                 return false;
             this._kill(oldest);
         }
-        let idx;
-        if (this._free.length > 0) {
+        let idx;        if (this._free.length > 0) {
             idx = this._free.pop();
         } else if (this._pool.length < this._budget) {
             idx = this._pool.length;
@@ -71,7 +75,7 @@ export class ParticleSystem {
         p.y = y;
         p.vx = vx;
         p.vy = vy;
-        p.fall = fallRange[0] + Math.random() * (fallRange[1] - fallRange[0]);
+        p.fall = fallRange[0] + Random.next() * (fallRange[1] - fallRange[0]);
         p.life = 0;
         p.active = true;
         this._activeCount++;

@@ -50,9 +50,29 @@ export class WeatherController {
     }
 
     applySettings(snapshot) {
+        const typeChanged = this._settings.type !== snapshot.type;
         this._settings = { ...snapshot };
         this._wind = this._makeWind();
         this._particles.setBudget(snapshot.budget);
+        if (typeChanged) {
+            // Switching weather type must not leave the old type's
+            // deposits behind: shed everything as free particles.
+            for (const [id, entry] of this._profiles) {
+                const flakes = entry.profile.detach(1, 0, 0);
+                for (const f of flakes) {
+                    this._particles.spawn(
+                        ParticleType.SNOW,
+                        entry.surface.x + f.x,
+                        entry.surface.y + f.y,
+                        f.vx,
+                        f.vy,
+                        { force: true }
+                    );
+                }
+                entry.profile.drainWater();
+                entry.profile.isDirty = true;
+            }
+        }
     }
 
     setPaused(monitorIndex, paused) {

@@ -89,6 +89,16 @@ export class DepthProfile {
         return this._rightFlow;
     }
 
+    /** Empties the water field and side flows (weather-type switch). */
+    drainWater() {
+        this._water.fill(0);
+        this._leftFlow = 0;
+        this._rightFlow = 0;
+        this._dripCarry[0] = 0;
+        this._dripCarry[1] = 0;
+        this.isDirty = true;
+    }
+
     totalSnow() {
         let sum = 0;
         for (let i = 0; i < this._n; i++)

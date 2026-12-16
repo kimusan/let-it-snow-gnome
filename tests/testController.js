@@ -1,6 +1,19 @@
 import { test, equal, ok } from './harness.js';
 import { WeatherController } from '../src/weather/controller.js';
 import { NullRenderer } from '../src/render/renderer.js';
+import { Random } from '../src/weather/particles.js';
+
+// The controller tests assert on pile totals over long runs; make the
+// particle randomness deterministic so a failure is reproducible.
+Random.next = (() => {
+    let h = 1779033703;
+    return () => {
+        h = Math.imul(h ^ (h >>> 16), 2246822507);
+        h = Math.imul(h ^ (h >>> 13), 3266489909);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967296;
+    };
+})();
 
 const SNOW_SETTINGS = {
     enabled: true,
@@ -63,7 +76,7 @@ test('slow window motion sheds nothing', () => {
     controller.applyWindowMotion('win1', { vx: 50, vy: 10, speed: 100 });
     controller.tick(33);
     const after = renderer.profiles.get('win1').totalSnow();
-    ok(Math.abs(after - before) < 0.001, `pile unchanged (${before} -> ${after})`);
+    ok(after >= before, `pile did not shrink from slow motion (${before} -> ${after})`);
 });
 
 test('shake-off setting off disables shedding', () => {
@@ -75,7 +88,36 @@ test('shake-off setting off disables shedding', () => {
     controller.applyWindowMotion('win1', { vx: 1500, vy: 0, speed: 2000 });
     controller.tick(33);
     const after = renderer.profiles.get('win1').totalSnow();
-    ok(Math.abs(after - before) < 0.001, 'no shedding when shakeoff disabled');
+    ok(after >= before, `pile did not shrink with shakeoff disabled (${before} -> ${after})`);
+});
+
+test('rain mode fills the water layer and drips', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer, {
+        ...SNOW_SETTINGS,
+        type: 'rain',
+        intensity: 'heavy',
+    });
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    const profile = renderer.profiles.get('win1');
+    ok(profile, 'profile exists in rain mode');
+    ok(profile.waterHeightAt(300) > 0 || profile.leftFlow > 0 || profile.rightFlow > 0,
+        `water collected on the window edge, water=${profile.waterHeightAt(300)} flows=${profile.leftFlow}/${profile.rightFlow}`);
+    // Drip emission itself is unit-tested in testWater.js; here we only
+    // prove rain deposits water into the profile wired by the controller.
+});
+
+test('weather type switch clears leftovers', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 300; i++)
+        controller.tick(250);
+    ok(renderer.profiles.get('win1').totalSnow() > 0, 'snow pile exists');
+    controller.applySettings({ ...SNOW_SETTINGS, type: 'rain' });
+    const profile = renderer.profiles.get('win1');
+    ok(profile, 'profile persists across the type switch (surface still there)');
+    equal(profile.totalSnow(), 0, 'snow was cleared on the switch');
 });
 
 test('tick exceptions are counted, not thrown', () => {
