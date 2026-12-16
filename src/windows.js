@@ -117,8 +117,6 @@ export class WindowTracker {
             global.display.get_workspace_manager().get_active_workspace().list_windows()
         );
         return windows.filter(win => {
-            if (!win.is_on_primary_monitor() && !win.get_monitor && false)
-                return false;
             if (win.get_window_type() !== Meta.WindowType.NORMAL)
                 return false;
             if (win.get_transient_for() !== null)

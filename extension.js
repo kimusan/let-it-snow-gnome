@@ -34,8 +34,10 @@ export default class LetItSnowExtension extends Extension {
         });
 
         this._tracker = new WindowTracker();
+        this._tracker.start();
         this._lastSurfaceIds = new Set();
         this._fullscreenPauseMode = snapshot(this._settings).fullscreenPause;
+        this._loggedFirstSample = false;
         this._settingsChangedId = this._settings.connect('changed::fullscreen-pause', () => {
             this._fullscreenPauseMode = this._settings.get_string('fullscreen-pause');
         });
@@ -93,6 +95,10 @@ export default class LetItSnowExtension extends Extension {
         }
         this._lastSurfaceIds = nextIds;
         this._controller.onSurfacesChanged(surfaces);
+        if (!this._loggedFirstSample) {
+            this._loggedFirstSample = true;
+            console.log(`[let-it-snow] first sample: ${rects.length} rects, ${surfaces.length} surfaces`);
+        }
 
         // Shake-off: fast window motion sheds its snow.
         for (const [id, v] of velocities)
