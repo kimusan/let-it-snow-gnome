@@ -38,6 +38,7 @@ export class WeatherController {
         // Reused per-tick scratch (no hot-loop allocations).
         this._colliders = [];
         this._failures = 0;
+        this._clearedWhileDisabled = false;
         this.failed = false;
     }
 
@@ -213,6 +214,21 @@ export class WeatherController {
         const dtMs = Math.min(dtMsRaw, MAX_TICK_MS);
         const dt = dtMs / 1000;
         const s = this._settings;
+
+        // Weather disabled: clear once, render nothing. Piles stay in
+        // the profiles and redraw when the weather is re-enabled.
+        if (!s.enabled) {
+            if (!this._clearedWhileDisabled) {
+                this._renderer.clear();
+                this._clearedWhileDisabled = true;
+            }
+            return;
+        }
+        if (this._clearedWhileDisabled) {
+            this._clearedWhileDisabled = false;
+            for (const entry of this._profiles.values())
+                entry.profile.isDirty = true;
+        }
 
         this._wind.update(dtMs);
 

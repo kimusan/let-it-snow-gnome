@@ -27,27 +27,43 @@ export default class LetItSnowExtension extends Extension {
             h: m.height,
             monitor: i,
         }));
+        const initialSnapshot = snapshot(this._settings);
         this._controller = new WeatherController({
             renderer: this._renderer,
-            settings: snapshot(this._settings),
+            settings: initialSnapshot,
             spawnRects,
         });
+        this._appliedBudget = initialSnapshot.budget;
 
         this._tracker = new WindowTracker();
         this._tracker.start();
         this._lastSurfaceIds = new Set();
-        this._fullscreenPauseMode = snapshot(this._settings).fullscreenPause;
+        this._fullscreenPauseMode = initialSnapshot.fullscreenPause;
         this._loggedFirstSample = false;
         this._loggedFirstWindows = false;
-        this._settingsChangedId = this._settings.connect('changed::fullscreen-pause', () => {
-            this._fullscreenPauseMode = this._settings.get_string('fullscreen-pause');
+        // Every settings change reaches the running controller
+        // immediately; the watchdog-owned budget key is the only
+        // exception (prefs just displays it).
+        this._settingsChangedId = this._settings.connect('changed', (settings, key) => {
+            if (key === 'fullscreen-pause')
+                this._fullscreenPauseMode = settings.get_string('fullscreen-pause');
+            if (key === 'watchdog-budget')
+                return;
+            this._controller.applySettings({
+                ...snapshot(settings),
+                budget: this._appliedBudget,
+            });
         });
 
         // Watchdog: measure each tick's cost, feed the budget controller,
         // apply to the particle system, persist for the prefs display.
-        const initialBudget = snapshot(this._settings).budget;
+        // Recovery is anchored at the schema default, not the persisted
+        // value: the watchdog may have cut that itself, and a cut value
+        // must not become a permanent ratchet across sessions.
+        const defaultBudget = this._settings
+            .get_default_value('watchdog-budget').get_int32();
         this._budgetController = new BudgetController({
-            initial: initialBudget,
+            initial: defaultBudget,
             min: 50,
             max: 2000,
         });

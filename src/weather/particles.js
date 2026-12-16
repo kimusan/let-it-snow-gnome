@@ -22,7 +22,13 @@ export const Random = {
 };
 
 function makeParticle() {
-    return { type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false };
+    return {
+        type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false,
+        // Wall-stick state: id of the surface whose side the flake is
+        // plastered against, and -1/+1 for its left/right wall.
+        stickId: null,
+        stickSide: 0,
+    };
 }
 
 /**
@@ -77,6 +83,8 @@ export class ParticleSystem {
         p.vy = vy;
         p.fall = fallRange[0] + Random.next() * (fallRange[1] - fallRange[0]);
         p.life = 0;
+        p.stickId = null;
+        p.stickSide = 0;
         p.active = true;
         this._activeCount++;
         return true;
@@ -116,6 +124,13 @@ export class ParticleSystem {
         this._free.push(this._pool.indexOf(p));
     }
 
+    _findSurface(surfaces, id) {
+        for (const s of surfaces)
+            if (s.id === id)
+                return s;
+        return null;
+    }
+
     step(dtMs, wind, surfaces, bounds) {
         this._landings.length = 0;
         this._splashes.length = 0;
@@ -145,8 +160,32 @@ export class ParticleSystem {
             const drag = isRain ? RAIN_DRAG : SNOW_DRAG;
             const windK = isRain ? RAIN_WIND_K : SNOW_WIND_K;
 
-            p.vx += (wx - p.vx) * Math.min(1, drag * dt);
-            p.vy = p.fall + wy * windK;
+            // Wall-stick maintenance: a flake plastered against a
+            // window side ignores wind and slides straight down. It
+            // rides the wall if the window drifts slowly, releases if
+            // the window is flung, and frees itself once it slides past
+            // the band (or the window/surface disappears).
+            if (p.stickId) {
+                const s = this._findSurface(surfaces, p.stickId);
+                if (!s || !s.exposed || p.y < s.y || p.y >= s.y + s.h) {
+                    p.stickId = null;
+                } else {
+                    const wallX = p.stickSide < 0 ? s.x : s.x + s.w;
+                    if (Math.abs(wallX - p.x) > 4) {
+                        p.stickId = null;
+                    } else {
+                        p.x = wallX;
+                    }
+                }
+            }
+
+            if (p.stickId) {
+                p.vx = 0;
+                p.vy = p.fall;
+            } else {
+                p.vx += (wx - p.vx) * Math.min(1, drag * dt);
+                p.vy = p.fall + wy * windK;
+            }
             p.life += dtMs;
 
             const speed = Math.max(Math.abs(p.vx), Math.abs(p.vy));
@@ -164,8 +203,8 @@ export class ParticleSystem {
                 p.y += p.vy * sdt;
 
                 // Side walls: a flake blown against a window's flank
-                // stops at the wall and slides down it, instead of
-                // drifting visibly across in front of the window body.
+                // sticks to the wall and slides down it, ignoring wind
+                // until it leaves the window band.
                 if (p.vx !== 0) {
                     for (const surf of surfaces) {
                         if (!surf.exposed || !surf.h)
@@ -177,9 +216,15 @@ export class ParticleSystem {
                         if (prevX <= left && p.x > left && p.x < right) {
                             p.x = left;
                             p.vx = 0;
+                            p.stickId = surf.id;
+                            p.stickSide = -1;
+                            break;
                         } else if (prevX >= right && p.x < right && p.x > left) {
                             p.x = right;
                             p.vx = 0;
+                            p.stickId = surf.id;
+                            p.stickSide = 1;
+                            break;
                         }
                     }
                 }

@@ -133,6 +133,23 @@ test('tick exceptions are counted, not thrown', () => {
     ok(renderer.clearCount >= 1, 'renderer was cleared on self-disable');
 });
 
+test('weather-enabled false clears and freezes the weather', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 20; i++)
+        controller.tick(250);
+    ok(renderer.particleCount > 0, 'snow is running');
+    const frames = renderer.beginCount;
+    controller.applySettings({ ...SNOW_SETTINGS, enabled: false });
+    controller.tick(250);
+    controller.tick(250);
+    ok(renderer.clearCount >= 1, 'renderer cleared when disabled');
+    equal(renderer.beginCount, frames, 'no frames rendered while disabled');
+    controller.applySettings(SNOW_SETTINGS);
+    controller.tick(250);
+    equal(renderer.beginCount, frames + 1, 'frames resume when re-enabled');
+});
+
 test('paused monitor spawns nothing', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);

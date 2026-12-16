@@ -1,8 +1,12 @@
 import { test, equal, ok } from './harness.js';
-import { ParticleSystem, ParticleType } from '../src/weather/particles.js';
+import { ParticleSystem, ParticleType, Random } from '../src/weather/particles.js';
 
 const GROUND = { id: 'ground', kind: 'ground', x: -100000, y: 1080, w: 200000, h: 0, exposed: true, monitor: 0 };
 const CALM = { vx: 0, vy: 0 };
+
+// Fixed fall speed (100 px/s) for the wall tests so band exits are
+// exactly predictable.
+Random.next = () => 0.5;
 
 test('spawn respects budget', () => {
     const system = new ParticleSystem({ budget: 3 });
@@ -125,4 +129,51 @@ test('dead particles are recycled, not allocated', () => {
             equal(system.poolSize, highWater, `round ${round}: pool stays at high-water mark`);
     }
     ok(highWater <= 10, 'pool never grew beyond budget');
+});
+
+// --- Wall-sticking behavior -------------------------------------------
+// A flake pinned against a window side must slide straight down,
+// ignoring wind until it leaves the window band.
+
+const WALL_WIN = { id: 'w', kind: 'window', x: 500, y: 300, w: 400, h: 300, exposed: true, monitor: 0 };
+const WALL_BOUNDS = { minX: 0, maxX: 1920, maxY: 1080 };
+
+function pinnedFlake() {
+    const system = new ParticleSystem({ budget: 10 });
+    system.spawn(ParticleType.SNOW, 480, 400, 200, 0);
+    system.step(100, { vx: 200, vy: 0 }, [WALL_WIN, GROUND], WALL_BOUNDS);
+    const p = system.particles.find(q => q.active);
+    return { system, p };
+}
+
+test('pinned flakes stay on the wall through wind shifts', () => {
+    const { system, p } = pinnedFlake();
+    ok(p, 'flake alive after pinning');
+    equal(p.x, 500, 'flake pinned at the left wall');
+    // Strong wind now pushes it AWAY from the wall; it must not budge.
+    for (let i = 0; i < 5; i++)
+        system.step(50, { vx: -400, vy: 0 }, [WALL_WIN, GROUND], WALL_BOUNDS);
+    equal(p.x, 500, 'flake still at the wall despite headwind');
+    equal(p.vx, 0, 'flake has no horizontal velocity while pinned');
+    ok(p.y > 400, `flake slid down the wall, got y=${p.y}`);
+});
+
+test('pinned flakes are released below the window band', () => {
+    const { system, p } = pinnedFlake();
+    // Fall speed is 100 px/s; 2600 ms slides it past the band bottom
+    // (y=600) while staying above the ground.
+    system.step(2600, { vx: 0, vy: 0 }, [WALL_WIN, GROUND], WALL_BOUNDS);
+    ok(p.y >= 600, `flake left the band, got y=${p.y}`);
+    system.step(100, { vx: -400, vy: 0 }, [WALL_WIN, GROUND], WALL_BOUNDS);
+    ok(p.x < 500, `released flake is wind-blown again, got x=${p.x}`);
+});
+
+test('pinned flakes follow a slowly moving wall', () => {
+    const { system, p } = pinnedFlake();
+    const shifted = { ...WALL_WIN, x: 502 };
+    system.step(33, { vx: 0, vy: 0 }, [shifted, GROUND], WALL_BOUNDS);
+    equal(p.x, 502, 'flake rode the wall to its new position');
+    const flung = { ...WALL_WIN, x: 580 };
+    system.step(33, { vx: 0, vy: 0 }, [flung, GROUND], WALL_BOUNDS);
+    equal(p.x, 502, 'a fast window move releases the flake instead of dragging it');
 });
