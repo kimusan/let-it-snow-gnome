@@ -1,0 +1,159 @@
+// Pure module: no gi:// imports, runs under plain gjs.
+
+export const ParticleType = { SNOW: 'snow', RAIN: 'rain' };
+
+// Terminal fall speed ranges in px/s.
+const SNOW_FALL = [60, 140];
+const RAIN_FALL = [700, 1000];
+// How strongly each type is dragged toward the wind velocity.
+const SNOW_DRAG = 1.5;
+const RAIN_DRAG = 0.3;
+// How much vertical wind adds to terminal fall speed.
+const SNOW_WIND_K = 0.5;
+const RAIN_WIND_K = 0.15;
+// Maximum displacement per physics substep (px) - prevents tunneling
+// through thin surfaces even after huge dt spikes (suspend/resume).
+const MAX_SUBSTEP_PX = 8;
+const MAX_SUBSTEPS = 5000;
+
+function makeParticle() {
+    return { type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false };
+}
+
+/**
+ * Pool-based particle system. spawn() recycles dead records; step()
+ * integrates with anti-tunneling substeps and reports landings (snow
+ * hitting an exposed surface) and splashes (rain hitting an exposed
+ * surface). Both event lists are consumed by the caller before the next
+ * step() - they are cleared and refilled each step.
+ *
+ * Surfaces: { id, kind, x, y, w, h, exposed } - the caller includes a
+ * virtual 'ground' surface at the screen bottom so particles die there.
+ */
+export class ParticleSystem {
+    constructor({ budget = 400 } = {}) {
+        this._budget = Math.max(1, budget | 0);
+        this._pool = [];
+        this._free = [];
+        this._activeCount = 0;
+        this._landings = [];
+        this._splashes = [];
+    }
+
+    spawn(type, x, y, vx, vy) {
+        if (this._activeCount >= this._budget)
+            return false;
+        let idx;
+        if (this._free.length > 0) {
+            idx = this._free.pop();
+        } else if (this._pool.length < this._budget) {
+            idx = this._pool.length;
+            this._pool.push(makeParticle());
+        } else {
+            return false;
+        }
+        const p = this._pool[idx];
+        const fallRange = type === ParticleType.RAIN ? RAIN_FALL : SNOW_FALL;
+        p.type = type;
+        p.x = x;
+        p.y = y;
+        p.vx = vx;
+        p.vy = vy;
+        p.fall = fallRange[0] + Math.random() * (fallRange[1] - fallRange[0]);
+        p.life = 0;
+        p.active = true;
+        this._activeCount++;
+        return true;
+    }
+
+    setBudget(n) {
+        this._budget = Math.max(1, n | 0);
+    }
+
+    get budget() {
+        return this._budget;
+    }
+
+    size() {
+        return this._activeCount;
+    }
+
+    get poolSize() {
+        return this._pool.length;
+    }
+
+    get particles() {
+        return this._pool;
+    }
+
+    get landings() {
+        return this._landings;
+    }
+
+    get splashes() {
+        return this._splashes;
+    }
+
+    _kill(p) {
+        p.active = false;
+        this._activeCount--;
+        this._free.push(this._pool.indexOf(p));
+    }
+
+    step(dtMs, wind, surfaces) {
+        this._landings.length = 0;
+        this._splashes.length = 0;
+        if (!Number.isFinite(dtMs) || dtMs <= 0)
+            return;
+
+        const wx = wind ? wind.vx : 0;
+        const wy = wind ? wind.vy : 0;
+        const dt = dtMs / 1000;
+
+        for (const p of this._pool) {
+            if (!p.active)
+                continue;
+
+            const isRain = p.type === ParticleType.RAIN;
+            const drag = isRain ? RAIN_DRAG : SNOW_DRAG;
+            const windK = isRain ? RAIN_WIND_K : SNOW_WIND_K;
+
+            p.vx += (wx - p.vx) * Math.min(1, drag * dt);
+            p.vy = p.fall + wy * windK;
+            p.life += dtMs;
+
+            const speed = Math.max(Math.abs(p.vx), Math.abs(p.vy));
+            let substeps = Math.ceil((speed * dt) / MAX_SUBSTEP_PX);
+            if (substeps > MAX_SUBSTEPS)
+                substeps = MAX_SUBSTEPS;
+            else if (substeps < 1)
+                substeps = 1;
+            const sdt = dt / substeps;
+
+            for (let s = 0; s < substeps; s++) {
+                const prevY = p.y;
+                p.x += p.vx * sdt;
+                p.y += p.vy * sdt;
+
+                if (p.vy <= 0)
+                    continue;
+                for (const surf of surfaces) {
+                    if (!surf.exposed)
+                        continue;
+                    if (prevY < surf.y && p.y >= surf.y &&
+                        p.x >= surf.x && p.x <= surf.x + surf.w) {
+                        if (isRain) {
+                            this._splashes.push({ x: p.x, y: surf.y, surfaceId: surf.id });
+                        } else {
+                            this._landings.push({ surfaceId: surf.id, x: p.x, type: p.type });
+                        }
+                        this._kill(p);
+                        break;
+                    }
+                }
+                if (!p.active)
+                    break;
+            }
+        }
+    }
+}

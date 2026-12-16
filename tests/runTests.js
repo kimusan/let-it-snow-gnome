@@ -3,6 +3,7 @@ import { runAll, exitCode } from './harness.js';
 
 import './testHarness.js';
 import './testWind.js';
+import './testParticles.js';
 
 const result = runAll();
 console.log(`PASS ${result.passed}/${result.total}`);
