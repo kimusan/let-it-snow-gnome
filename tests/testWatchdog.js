@@ -1,0 +1,76 @@
+import { test, equal, ok } from './harness.js';
+import { BudgetController, SafeTicker } from '../src/watchdog.js';
+
+test('budget shrinks after sustained breach', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    for (let i = 0; i < 3; i++)
+        bc.reportCost(5);
+    ok(bc.budget < 400, `budget shrank after sustained breach, got ${bc.budget}`);
+});
+
+test('single spike does not shrink the budget', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    bc.reportCost(10);
+    bc.reportCost(0.5);
+    bc.reportCost(0.5);
+    equal(bc.budget, 400, 'one bad frame is not a trend');
+});
+
+test('budget recovers slowly and never overshoots', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    for (let i = 0; i < 10; i++)
+        bc.reportCost(8);
+    const shrunk = bc.budget;
+    ok(shrunk < 400, `budget did shrink, got ${shrunk}`);
+    for (let i = 0; i < 60; i++)
+        bc.reportCost(0.5);
+    ok(bc.budget > shrunk, `budget recovered upward, got ${bc.budget}`);
+    ok(bc.budget <= 400, `recovery never overshoots the pre-shrink level, got ${bc.budget}`);
+});
+
+test('budget respects min and max', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    for (let i = 0; i < 200; i++)
+        bc.reportCost(50);
+    equal(bc.budget, 50, 'floor respected under sustained overload');
+    const bc2 = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    for (let i = 0; i < 2000; i++)
+        bc2.reportCost(0.1);
+    ok(bc2.budget <= 2000, 'ceiling respected');
+});
+
+test('SafeTicker swallows exceptions and self-disables', () => {
+    let ticks = 0;
+    let disabled = false;
+    const ticker = new SafeTicker({
+        onTick: () => {
+            ticks++;
+            throw new Error('boom');
+        },
+        onDisabled: () => {
+            disabled = true;
+        },
+        maxFailures: 3,
+    });
+    ok(ticker.tick(33), 'first tick returns true despite failure');
+    ticker.tick(33);
+    ticker.tick(33);
+    equal(disabled, true, 'disables after 3 failures');
+    equal(ticker.tick(33), false, 'subsequent ticks no-op');
+    equal(ticks, 3, 'disabled ticker never calls onTick again');
+});
+
+test('SafeTicker never throws', () => {
+    const ticker = new SafeTicker({
+        onTick: () => {
+            throw new Error('boom');
+        },
+        onDisabled: () => {
+            throw new Error('double boom');
+        },
+        maxFailures: 1,
+    });
+    ticker.tick(33); // must not propagate either exception
+    ticker.tick(33);
+    ok(true, 'no exception escaped');
+});

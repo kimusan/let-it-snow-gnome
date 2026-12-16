@@ -7,6 +7,7 @@ import { buildSurfaces } from './src/weather/surfaceModel.js';
 import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
+import { BudgetController, SafeTicker } from './src/watchdog.js';
 
 const TICK_MS = 33; // ~30 fps
 
@@ -35,8 +36,22 @@ export default class LetItSnowExtension extends Extension {
         this._tracker = new WindowTracker();
         this._lastSurfaceIds = new Set();
         this._fullscreenPauseMode = snapshot(this._settings).fullscreenPause;
-        this._settings.connect('changed::fullscreen-pause', () => {
+        this._settingsChangedId = this._settings.connect('changed::fullscreen-pause', () => {
             this._fullscreenPauseMode = this._settings.get_string('fullscreen-pause');
+        });
+
+        // Watchdog: measure each tick's cost, feed the budget controller,
+        // apply to the particle system, persist for the prefs display.
+        const initialBudget = snapshot(this._settings).budget;
+        this._budgetController = new BudgetController({
+            initial: initialBudget,
+            min: 50,
+            max: 2000,
+        });
+        this._safeTicker = new SafeTicker({
+            onTick: dtMs => this._tick(dtMs),
+            onDisabled: () => this._renderer.clear(),
+            maxFailures: 3,
         });
 
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
@@ -45,16 +60,25 @@ export default class LetItSnowExtension extends Extension {
                 this._timer = null;
                 return GLib.SOURCE_REMOVE;
             }
-            try {
-                this._tick();
-            } catch (e) {
-                console.warn(`[let-it-snow] tick glue failed: ${e}`);
+            const start = GLib.get_monotonic_time();
+            const alive = this._safeTicker.tick(TICK_MS);
+            const costMs = (GLib.get_monotonic_time() - start) / 1000;
+            const newBudget = this._budgetController.reportCost(costMs);
+            if (newBudget !== this._appliedBudget) {
+                this._appliedBudget = newBudget;
+                this._controller.applySettings({ ...snapshot(this._settings), budget: newBudget });
+                this._settings.set_int('watchdog-budget', newBudget);
+            }
+            if (!alive) {
+                console.warn('[let-it-snow] watchdog: effect self-disabled after repeated failures');
+                this._timer = null;
+                return GLib.SOURCE_REMOVE;
             }
             return GLib.SOURCE_CONTINUE;
         });
     }
 
-    _tick() {
+    _tick(dtMs) {
         const { rects, velocities } = this._tracker.sample();
         const surfaces = buildSurfaces(rects);
 
@@ -74,7 +98,7 @@ export default class LetItSnowExtension extends Extension {
         for (const [id, v] of velocities)
             this._controller.applyWindowMotion(id, v);
 
-        this._controller.tick(TICK_MS);
+        this._controller.tick(dtMs ?? TICK_MS);
     }
 
     _applyFullscreenPause(rects) {
@@ -103,6 +127,12 @@ export default class LetItSnowExtension extends Extension {
             GLib.source_remove(this._timer);
             this._timer = null;
         }
+        if (this._settingsChangedId) {
+            this._settings.disconnect(this._settingsChangedId);
+            this._settingsChangedId = 0;
+        }
+        this._safeTicker = null;
+        this._budgetController = null;
         this._tracker?.stop();
         this._tracker = null;
         this._controller = null;
