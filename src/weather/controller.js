@@ -1,7 +1,7 @@
 // Pure module: no gi:// imports, runs under plain gjs.
 
 import { WindModel } from './wind.js';
-import { ParticleSystem, ParticleType } from './particles.js';
+import { ParticleSystem, ParticleType, Random } from './particles.js';
 import { DepthProfile } from './accumulation.js';
 import { shakeIntensity } from './shakeoff.js';
 
@@ -227,8 +227,8 @@ export class WeatherController {
             while (this._spawnAcc[i] >= 1) {
                 const spawned = this._particles.spawn(
                     type,
-                    rect.x + Math.random() * rect.w,
-                    rect.y + Math.random() * Math.min(rect.h, 40),
+                    rect.x + Random.next() * rect.w,
+                    rect.y + Random.next() * Math.min(rect.h, 40),
                     0,
                     0
                 );

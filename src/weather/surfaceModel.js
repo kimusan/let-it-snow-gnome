@@ -54,6 +54,47 @@ export function buildSurfaces(rects) {
 }
 
 /**
+ * Desktop-layer client discriminator. DING's desktop-icons window is a
+ * NORMAL window forced to maximize; on X11 it is also stuck to all
+ * workspaces, but on Wayland DING only maximizes it, so the app id
+ * (com.rastersoft.ding / com.rastersoft.dingtest) is the reliable
+ * marker there. Such windows never pause the weather and never become
+ * snow surfaces: the desktop is the stage, not a window.
+ */
+export function isDesktopLayer({ maximized, onAllWorkspaces, appId }) {
+    if (!maximized)
+        return false;
+    return !!onAllWorkspaces ||
+        (typeof appId === 'string' && appId.startsWith('com.rastersoft.ding'));
+}
+
+/**
+ * Pure pause decision: which monitors' weather pauses given the window
+ * rects and the fullscreen-pause mode. Fullscreen and maximized windows
+ * pause; desktop-layer clients (maximized AND stuck to all workspaces,
+ * like DING's desktop-icons window) never do - the desktop is the
+ * stage, not a window.
+ */
+export function pausedMonitors(rects, mode, monitorCount) {
+    const paused = new Array(monitorCount).fill(false);
+    if (mode === 'never')
+        return paused;
+    const blocking = new Set();
+    let any = false;
+    for (const r of rects) {
+        if (r.kind !== 'window' || r.desktop)
+            continue;
+        if (!r.fullscreen && !r.maximized)
+            continue;
+        any = true;
+        blocking.add(r.monitor);
+    }
+    for (let i = 0; i < monitorCount; i++)
+        paused[i] = mode === 'global' ? any : blocking.has(i);
+    return paused;
+}
+
+/**
  * Keeps the current surface set and diffs it against new input so the
  * controller can create/destroy per-surface profiles without touching
  * unchanged ones.

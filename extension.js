@@ -3,7 +3,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { Stage } from './src/stage.js';
 import { getSettings, snapshot } from './src/settings.js';
-import { buildSurfaces } from './src/weather/surfaceModel.js';
+import { buildSurfaces, pausedMonitors } from './src/weather/surfaceModel.js';
 import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
@@ -38,6 +38,7 @@ export default class LetItSnowExtension extends Extension {
         this._lastSurfaceIds = new Set();
         this._fullscreenPauseMode = snapshot(this._settings).fullscreenPause;
         this._loggedFirstSample = false;
+        this._loggedFirstWindows = false;
         this._settingsChangedId = this._settings.connect('changed::fullscreen-pause', () => {
             this._fullscreenPauseMode = this._settings.get_string('fullscreen-pause');
         });
@@ -103,6 +104,16 @@ export default class LetItSnowExtension extends Extension {
             this._loggedFirstSample = true;
             console.log(`[let-it-snow] first sample: ${rects.length} rects, ${surfaces.length} surfaces`);
         }
+        if (!this._loggedFirstWindows && rects.length > 0) {
+            this._loggedFirstWindows = true;
+            console.log('[let-it-snow] windows: ' + rects.map(r =>
+                `${r.kind} ${r.w}x${r.h}@${r.x},${r.y}` +
+                (r.maximized ? ' maximized' : '') +
+                (r.desktop ? ' desktop' : '') +
+                (r.fullscreen ? ' fullscreen' : '') +
+                ` monitor=${r.monitor}`
+            ).join(' | '));
+        }
 
         // Shake-off: fast window motion sheds its snow.
         for (const [id, v] of velocities)
@@ -112,24 +123,9 @@ export default class LetItSnowExtension extends Extension {
     }
 
     _applyPause(rects) {
-        const mode = this._fullscreenPauseMode;
-        const monitors = Main.layoutManager.monitors;
-        let anyBlocking = false;
-        const blockingMonitors = new Set();
-        for (const r of rects) {
-            if (r.kind !== 'window' || (!r.fullscreen && !r.maximized))
-                continue;
-            anyBlocking = true;
-            blockingMonitors.add(r.monitor);
-        }
-        for (let i = 0; i < monitors.length; i++) {
-            let paused = false;
-            if (mode === 'per-monitor')
-                paused = blockingMonitors.has(i);
-            else if (mode === 'global')
-                paused = anyBlocking;
-            this._controller.setPaused(i, paused);
-        }
+        const paused = pausedMonitors(rects, this._fullscreenPauseMode, Main.layoutManager.monitors.length);
+        for (let i = 0; i < paused.length; i++)
+            this._controller.setPaused(i, paused[i]);
     }
 
     disable() {

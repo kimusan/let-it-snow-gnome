@@ -1,5 +1,6 @@
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import { isDesktopLayer } from './weather/surfaceModel.js';
 
 /**
  * Tracks real window and dock geometry and turns it into plain surface
@@ -93,6 +94,7 @@ export class WindowTracker {
             rect.x + rect.width / 2,
             rect.y + rect.height / 2
         );
+        const maximized = win.get_maximized() !== 0;
         return {
             id: `win-${win.get_id()}`,
             kind: 'window',
@@ -103,7 +105,16 @@ export class WindowTracker {
             // State, not geometry: the workarea excludes the top panel,
             // so a maximized window's frame never reaches the monitor's
             // top edge and a geometric full-monitor test misses it.
-            maximized: win.get_maximized() !== 0,
+            maximized,
+            // Desktop-layer client (DING): a NORMAL window forced to
+            // maximize. On X11 it is also stuck to all workspaces, but
+            // on Wayland DING only maximizes, so the app id is the
+            // reliable marker (see isDesktopLayer).
+            desktop: isDesktopLayer({
+                maximized,
+                onAllWorkspaces: win.is_on_all_workspaces(),
+                appId: win.get_gtk_application_id() || win.get_wm_class() || '',
+            }),
             fullscreen: win.is_fullscreen(),
             monitor,
         };

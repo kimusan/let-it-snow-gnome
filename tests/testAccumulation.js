@@ -62,6 +62,20 @@ test('detach clamps impulse', () => {
     equal(p.totalSnow(), 0, 'detach of 1 empties the profile');
 });
 
+test('resize preserves mass at the far edge', () => {
+    // Regression: mass in the last column's bucket, scaled beyond the
+    // new last column, used to leak away instead of clamping.
+    const p = new DepthProfile({ width: 500, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(500, 30); // clamps into the last column
+    p.resizeTo(1000);
+    ok(Math.abs(p.totalSnow() - 30) < 0.001,
+        `far-edge mass preserved, got ${p.totalSnow()}`);
+    p.addSnow(1000, 10);
+    p.resizeTo(250); // shrink: right-edge mass clamps into the new end
+    ok(Math.abs(p.totalSnow() - 40) < 0.001,
+        `far-edge mass preserved when shrinking, got ${p.totalSnow()}`);
+});
+
 test('resize preserves mass and resamples columns', () => {
     const p = new DepthProfile({ width: 600, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
     p.addSnow(100, 20);

@@ -1,5 +1,24 @@
 import { test, equal, ok } from './harness.js';
-import { buildSurfaces, SurfaceRegistry } from '../src/weather/surfaceModel.js';
+import { buildSurfaces, SurfaceRegistry, pausedMonitors, isDesktopLayer } from '../src/weather/surfaceModel.js';
+
+test('isDesktopLayer detects DING windows on Wayland and X11', () => {
+    // X11: DING sticks its maximized desktop window to all workspaces.
+    ok(isDesktopLayer({ maximized: true, onAllWorkspaces: true, appId: '' }),
+        'maximized sticky window is desktop-layer');
+    // Wayland: stick() is X11-only; DING only maximizes, but its
+    // application id (com.rastersoft.ding / dingtest) gives it away.
+    ok(isDesktopLayer({ maximized: true, onAllWorkspaces: false, appId: 'com.rastersoft.ding' }),
+        'DING app id marks the desktop window on Wayland');
+    ok(isDesktopLayer({ maximized: true, onAllWorkspaces: false, appId: 'com.rastersoft.dingtest' }),
+        'DING test-mode app id also detected');
+    // Negative cases: real windows must never match.
+    ok(!isDesktopLayer({ maximized: true, onAllWorkspaces: false, appId: 'org.gnome.Nautilus' }),
+        'an ordinary maximized app is not desktop-layer');
+    ok(!isDesktopLayer({ maximized: false, onAllWorkspaces: true, appId: 'com.rastersoft.ding' }),
+        'a non-maximized sticky window is not desktop-layer');
+    ok(!isDesktopLayer({ maximized: false, onAllWorkspaces: false, appId: '' }),
+        'plain window is not desktop-layer');
+});
 
 test('maximized windows are not surfaces', () => {
     const rects = [
@@ -68,4 +87,30 @@ test('kind passes through', () => {
     equal(surfaces.find(s => s.id === 'd').kind, 'dock', 'dock kind preserved');
     equal(surfaces.find(s => s.id === 'i').kind, 'icon', 'icon kind preserved');
     equal(surfaces.find(s => s.id === 'w').kind, 'window', 'window kind preserved');
+});
+
+test('desktop-layer windows do not trigger pause', () => {
+    // DING-style desktop clients are NORMAL windows forced to maximize
+    // and stuck to all workspaces; they must never pause the weather.
+    const rects = [
+        { id: 'desktop', kind: 'window', x: 0, y: 0, w: 1920, h: 1080, maximized: true, desktop: true, monitor: 0 },
+        { id: 'app', kind: 'window', x: 0, y: 27, w: 1920, h: 1053, maximized: true, desktop: false, monitor: 0 },
+    ];
+    const paused = pausedMonitors(rects, 'per-monitor', 1);
+    equal(paused[0], true, 'the real maximized window still pauses');
+    const onlyDesktop = [rects[0]];
+    const paused2 = pausedMonitors(onlyDesktop, 'per-monitor', 1);
+    equal(paused2[0], false, 'a lone desktop window does not pause');
+});
+
+test('pausedMonitors covers global and never modes', () => {
+    const rects = [
+        { id: 'desktop', kind: 'window', x: 0, y: 0, w: 1920, h: 1080, maximized: true, desktop: true, monitor: 0 },
+        { id: 'app', kind: 'window', x: 0, y: 0, w: 800, h: 600, fullscreen: true, monitor: 0 },
+    ];
+    equal(pausedMonitors(rects, 'never', 2).every(p => !p), true, 'never mode pauses nothing');
+    equal(pausedMonitors(rects, 'global', 2).every(p => p), true, 'global mode pauses everything');
+    const perMonitor = pausedMonitors(rects, 'per-monitor', 2);
+    equal(perMonitor[0], true, 'per-monitor pauses monitor 0');
+    equal(perMonitor[1], false, 'per-monitor leaves monitor 1 running');
 });

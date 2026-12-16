@@ -161,13 +161,22 @@ export class DepthProfile {
         const span = hi - lo;
         let j = Math.max(0, Math.floor((lo + half) / res));
         const jMax = Math.min(target.length - 1, Math.floor((hi + half - 1e-9) / res));
+        let poured = 0;
         for (; j <= jMax; j++) {
             const cellLo = j * res - half;
             const cellHi = cellLo + res;
             const overlap = Math.min(hi, cellHi) - Math.max(lo, cellLo);
-            if (overlap > 0)
-                target[j] += amount * (overlap / span);
+            if (overlap > 0) {
+                const part = amount * (overlap / span);
+                target[j] += part;
+                poured += part;
+            }
         }
+        // Mass beyond the last column's bucket clamps into it, so the
+        // resize conserves mass exactly instead of leaking off the end.
+        const remainder = amount - poured;
+        if (remainder > 0)
+            target[lo < 0 ? 0 : target.length - 1] += remainder;
     }
 
     /**
