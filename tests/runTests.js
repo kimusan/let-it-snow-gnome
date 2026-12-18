@@ -11,6 +11,7 @@ import './testShakeoff.js';
 import './testController.js';
 import './testRenderer.js';
 import './testWeatherMap.js';
+import './testDisplay.js';
 import './testWatchdog.js';
 
 const result = runAll();
