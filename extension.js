@@ -9,7 +9,7 @@ import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
 import { BudgetController, SafeTicker } from './src/watchdog.js';
 import { LiveWeatherService } from './src/liveWeather.js';
-import { mergeLiveSnapshot } from './src/weather/weatherMap.js';
+import { effectiveSnapshot } from './src/weather/weatherMap.js';
 
 const TICK_MS = 33; // ~30 fps
 
@@ -83,17 +83,11 @@ export default class LetItSnowExtension extends Extension {
                     this._startLiveService();
                 return;
             }
-            if (this._lastLiveFields && settings.get_string('weather-source') === 'live') {
-                // Live mode with a report in hand: user-owned edits
-                // (or the master switch) re-apply the merged snapshot
-                // so the weather never reverts to manual fields.
-                this._applyLive();
-                return;
-            }
-            this._controller.applySettings({
-                ...snapshot(settings),
-                budget: this._appliedBudget,
-            });
+            // One router for every re-apply: live mode with a report
+            // in hand gets the merged snapshot (user-owned edits and
+            // the master switch never revert the weather to manual
+            // fields); everything else applies the manual snapshot.
+            this._applyCurrent();
         });
 
         // Monitor hotplug: a plugged-in monitor gets no overlay and an
@@ -167,7 +161,7 @@ export default class LetItSnowExtension extends Extension {
             const newBudget = this._budgetController.reportCost(costMs);
             if (newBudget !== this._appliedBudget) {
                 this._appliedBudget = newBudget;
-                this._controller.applySettings({ ...snapshot(this._settings), budget: newBudget });
+                this._applyCurrent();
                 this._settings.set_int('watchdog-budget', newBudget);
             }
             if (!alive) {
@@ -237,7 +231,7 @@ export default class LetItSnowExtension extends Extension {
             settings: this._settings,
             onLiveReport: liveFields => {
                 this._lastLiveFields = liveFields;
-                this._applyLive();
+                this._applyCurrent();
             },
         });
         this._liveService.start();
@@ -250,17 +244,18 @@ export default class LetItSnowExtension extends Extension {
     }
 
     /**
-     * Merge the last live report with the manual settings under the
-     * master switch and apply. The master switch is the kill switch:
-     * enabled = masterSwitch && live-precipitating, so flipping it
-     * off always wins until flipped back.
+     * The single apply path for every re-apply site (settings change,
+     * live poll, watchdog budget step). Routes through
+     * effectiveSnapshot: live mode with a report in hand gets the
+     * merged snapshot - the master switch stays the kill switch
+     * (enabled = masterSwitch && live-precipitating) - and everything
+     * else applies the manual snapshot with the applied budget.
      */
-    _applyLive() {
-        if (!this._lastLiveFields)
-            return;
-        this._controller.applySettings(mergeLiveSnapshot({
+    _applyCurrent() {
+        this._controller.applySettings(effectiveSnapshot({
             manual: snapshot(this._settings),
             live: this._lastLiveFields,
+            source: this._settings.get_string('weather-source'),
             masterEnabled: this._settings.get_boolean('weather-enabled'),
             budget: this._appliedBudget,
         }));

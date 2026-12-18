@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { mapReport, mergeLiveSnapshot } from '../src/weather/weatherMap.js';
+import { mapReport, mergeLiveSnapshot, effectiveSnapshot } from '../src/weather/weatherMap.js';
 
 test('snow by snowfall rate picks type and intensity', () => {
     const r = mapReport({ weathercode: 73, snowfall: 3.0, precipitation: 3.0,
@@ -110,4 +110,31 @@ test('dry report disables weather but keeps user fields', () => {
     equal(s.shakeoff, MANUAL.shakeoff);
     equal(s.fullscreenPause, MANUAL.fullscreenPause);
     equal(s.budget, 120);
+});
+
+test('budget re-apply in live dry mode stays dry', () => {
+    // Regression: the watchdog applies a new budget by re-applying
+    // settings; in live mode that re-apply must go through the merge,
+    // not the raw manual snapshot (which would resurrect manual snow
+    // on a clear day).
+    const s = effectiveSnapshot({ manual: MANUAL, live: LIVE_DRY,
+        source: 'live', masterEnabled: true, budget: 250 });
+    equal(s.enabled, false);
+    equal(s.budget, 250);
+});
+
+test('effectiveSnapshot with no report yet applies manual settings', () => {
+    // Before the first successful poll, live mode runs on manual
+    // settings - the service has not said anything yet.
+    const s = effectiveSnapshot({ manual: MANUAL, live: null,
+        source: 'live', masterEnabled: true, budget: 400 });
+    equal(s.enabled, MANUAL.enabled);
+    equal(s.type, MANUAL.type);
+});
+
+test('effectiveSnapshot in manual mode ignores live reports', () => {
+    const s = effectiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
+        source: 'manual', masterEnabled: true, budget: 300 });
+    equal(s.type, MANUAL.type);
+    equal(s.windDirectionMode, MANUAL.windDirectionMode);
 });

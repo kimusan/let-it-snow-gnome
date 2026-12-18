@@ -104,3 +104,16 @@ export function mergeLiveSnapshot({ manual, live, masterEnabled, budget }) {
         budget,
     };
 }
+
+/**
+ * The single router every settings re-apply site must go through:
+ * in live mode with a report in hand the merged snapshot applies,
+ * otherwise the manual snapshot with the given budget. Extracted so
+ * no caller (settings change, watchdog budget step) can bypass the
+ * live merge and resurrect manual weather on a clear day.
+ */
+export function effectiveSnapshot({ manual, live, source, masterEnabled, budget }) {
+    if (source === 'live' && live)
+        return mergeLiveSnapshot({ manual, live, masterEnabled, budget });
+    return { ...manual, budget };
+}
