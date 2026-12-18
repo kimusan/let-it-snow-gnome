@@ -4,10 +4,6 @@ import { ParticleSystem, ParticleType, Random } from '../src/weather/particles.j
 const GROUND = { id: 'ground', kind: 'ground', x: -100000, y: 1080, w: 200000, h: 0, exposed: true, monitor: 0 };
 const CALM = { vx: 0, vy: 0 };
 
-// Fixed fall speed (100 px/s) for the wall tests so band exits are
-// exactly predictable.
-Random.next = () => 0.5;
-
 test('spawn respects budget', () => {
     const system = new ParticleSystem({ budget: 3 });
     equal(system.spawn(ParticleType.SNOW, 10, 10, 0, 0), true, 'spawn 1');
@@ -139,6 +135,11 @@ const WALL_WIN = { id: 'w', kind: 'window', x: 500, y: 300, w: 400, h: 300, expo
 const WALL_BOUNDS = { minX: 0, maxX: 1920, maxY: 1080 };
 
 function pinnedFlake() {
+    // Fixed fall speed (100 px/s) so band exits are exactly
+    // predictable. Set here, not at module top level: other test
+    // files reassign Random.next at import time and import order is
+    // not guaranteed.
+    Random.next = () => 0.5;
     const system = new ParticleSystem({ budget: 10 });
     system.spawn(ParticleType.SNOW, 480, 400, 200, 0);
     system.step(100, { vx: 200, vy: 0 }, [WALL_WIN, GROUND], WALL_BOUNDS);
@@ -176,4 +177,17 @@ test('pinned flakes follow a slowly moving wall', () => {
     const flung = { ...WALL_WIN, x: 580 };
     system.step(33, { vx: 0, vy: 0 }, [flung, GROUND], WALL_BOUNDS);
     equal(p.x, 502, 'a fast window move releases the flake instead of dragging it');
+});
+
+test('updraft-blown flakes die above the screen', () => {
+    // Regression (whole-branch review): a fixed northward wind
+    // (wy = -600 at strength 1) gives snow vy = fall - 300 < 0; with
+    // no upper cull such flakes rose forever, filled the pool and
+    // killed all weather until settings changed.
+    const system = new ParticleSystem({ budget: 10 });
+    const bounds = { minX: 0, maxX: 1920, minY: 0, maxY: 1080 };
+    system.spawn(ParticleType.SNOW, 500, 100, 0, 0);
+    for (let i = 0; i < 40; i++)
+        system.step(100, { vx: 0, vy: -600 }, [GROUND], bounds);
+    equal(system.size(), 0, 'rising flake culled above the bounds');
 });

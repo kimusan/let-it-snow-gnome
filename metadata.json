@@ -1,7 +1,7 @@
 {
     "uuid": "let-it-snow@kim.schulz.dk",
     "name": "Let It Snow",
-    "description": "Live weather on your desktop: snow and rain that interact with your windows, panels and icons.",
+    "description": "Live weather on your desktop: snow and rain that interact with your windows, panels and dock.",
     "shell-version": [
         "46"
     ],

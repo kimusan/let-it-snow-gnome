@@ -12,8 +12,12 @@ mean/max total tick cost in ms, split by phase (window sampling,
 simulation, rendering), plus the watchdog's applied particle
 budget. The watchdog shrinks the budget 20% after 2 consecutive
 EMA breaches of a 3ms tick-cost limit (EMA alpha 0.5) and recovers
-+50 after 10 consecutive cheap (<1.5ms) reports, anchored at the
-schema default of 400.
++50 after 10 consecutive reports under the 2.5ms recovery bar,
+anchored at the schema default of 400. The recovery bar sits
+inside the journal-measured normal-use band (~2.0-3.0ms) with
+hysteresis below the shrink limit: an earlier 1.5ms bar meant the
+budget only recovered near-idle and parked at its floor during
+any activity (fixed in c9a86ed, regression-tested).
 
 ## Findings
 
@@ -65,6 +69,14 @@ so the property is only written when the state actually flips,
 and only set_translation goes through FFI. Expected ~0.6-1.0ms
 for 50 particles, scaling linearly with the budget the watchdog
 then feels free to grant.
+
+Correction (c9a86ed): the claim above was incomplete when first
+committed - _monitorAt still read monitor actor geometry through
+GObject for every particle, plus two parent-origin reads in the
+draw loop (~6 more FFI calls per particle). Monitor bounds are
+now cached once per frame in plain JS, closing the gap. The
+recovery-bar fix in the same commit was what finally let the
+budget climb during normal use, not just near-idle.
 
 ## Numbers (final, journal-measured, medium snow)
 

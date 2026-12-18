@@ -42,15 +42,17 @@ test('budget recovers during normal use, not only near-idle', () => {
     ok(bc.budget > 50, `budget recovers during normal use, got ${bc.budget}`);
 });
 
-test('budget respects min and max', () => {
+test('budget respects the floor and never exceeds its initial level', () => {
     const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
     for (let i = 0; i < 200; i++)
         bc.reportCost(50);
     equal(bc.budget, 50, 'floor respected under sustained overload');
+    // Recovery is capped at the initial budget (the anti-ratchet
+    // ruling), so the configured max ceiling only clamps construction.
     const bc2 = new BudgetController({ initial: 400, min: 50, max: 2000 });
     for (let i = 0; i < 2000; i++)
         bc2.reportCost(0.1);
-    ok(bc2.budget <= 2000, 'ceiling respected');
+    equal(bc2.budget, 400, 'recovery caps at the initial budget');
 });
 
 test('SafeTicker swallows exceptions and self-disables', () => {

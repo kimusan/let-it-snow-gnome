@@ -24,6 +24,8 @@ export const Random = {
 function makeParticle() {
     return {
         type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false,
+        // Index in the pool (set at spawn), so recycling is O(1).
+        poolIdx: -1,
         // Wall-stick state: id of the surface whose side the flake is
         // plastered against, and -1/+1 for its left/right wall.
         stickId: null,
@@ -75,6 +77,7 @@ export class ParticleSystem {
             return false;
         }
         const p = this._pool[idx];
+        p.poolIdx = idx;
         const fallRange = type === ParticleType.RAIN ? RAIN_FALL : SNOW_FALL;
         p.type = type;
         p.x = x;
@@ -121,7 +124,7 @@ export class ParticleSystem {
     _kill(p) {
         p.active = false;
         this._activeCount--;
-        this._free.push(this._pool.indexOf(p));
+        this._free.push(p.poolIdx);
     }
 
     _findSurface(surfaces, id) {
@@ -150,7 +153,8 @@ export class ParticleSystem {
 
             if (bounds) {
                 if (p.x < bounds.minX - margin || p.x > bounds.maxX + margin ||
-                    p.y > bounds.maxY + margin) {
+                    p.y > bounds.maxY + margin ||
+                    (bounds.minY !== undefined && p.y < bounds.minY - margin)) {
                     this._kill(p);
                     continue;
                 }

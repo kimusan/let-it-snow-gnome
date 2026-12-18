@@ -68,8 +68,18 @@ export class WeatherController {
 
     applySettings(snapshot) {
         const typeChanged = this._settings.type !== snapshot.type;
+        // Rebuilding the wind resets drift and gust envelope - the
+        // watchdog applies budget changes every few seconds under load,
+        // so the wind model must survive settings calls that only
+        // touch unrelated fields.
+        const windChanged =
+            this._settings.windStrength !== snapshot.windStrength ||
+            this._settings.windDirectionMode !== snapshot.windDirectionMode ||
+            this._settings.windDirection !== snapshot.windDirection ||
+            this._settings.gusts !== snapshot.gusts;
         this._settings = { ...snapshot };
-        this._wind = this._makeWind();
+        if (windChanged)
+            this._wind = this._makeWind();
         this._particles.setBudget(snapshot.budget);
         if (typeChanged) {
             // Switching weather type must not leave the old type's
@@ -189,7 +199,8 @@ export class WeatherController {
         }
     }
 
-    onFreeEvent(event, entry) {        if (event.type === 'fall-off') {
+    onFreeEvent(event, entry) {
+        if (event.type === 'fall-off') {
             this._particles.spawn(
                 ParticleType.SNOW,
                 entry.surface.x + event.x,
@@ -291,10 +302,13 @@ export class WeatherController {
         }
 
         // Culling bounds: the union of all spawn rects. Flakes blown off
-        // the screen die instead of living forever and starving the pool.
+        // the screen die instead of living forever and starving the pool -
+        // including upward: a strong fixed updraft must not fill the pool
+        // with immortal off-screen flakes.
         const bounds = this._spawnRects.length > 0 ? {
             minX: Math.min(...this._spawnRects.map(r => r.x)),
             maxX: Math.max(...this._spawnRects.map(r => r.x + r.w)),
+            minY: Math.min(...this._spawnRects.map(r => r.y)),
             maxY: Math.max(...this._spawnRects.map(r => r.y + r.h)),
         } : null;
 

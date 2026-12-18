@@ -207,6 +207,19 @@ test('pile repaints are throttled while snow lands every tick', () => {
     ok(draws <= 40, `pile repaints throttled to ~10Hz, got ${draws}`);
 });
 
+test('applySettings preserves the wind model when wind fields are unchanged', () => {
+    // The watchdog calls applySettings on every budget change; an
+    // unconditional wind rebuild snapped the drift angle and gust
+    // envelope each time, visibly jerking the snow under load.
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    const windBefore = controller._wind;
+    controller.applySettings({ ...SNOW_SETTINGS, budget: 100 });
+    equal(controller._wind, windBefore, 'wind instance preserved');
+    controller.applySettings({ ...SNOW_SETTINGS, windStrength: 0.9 });
+    ok(controller._wind !== windBefore, 'wind rebuilt when strength changes');
+});
+
 test('weather-enabled false clears and freezes the weather', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);
@@ -276,4 +289,22 @@ test('overview freezes profile widths', () => {
     controller.setOverviewVisible(false);
     controller.onSurfacesChanged([WIN]);
     equal(profile.width, WIN.w, 'width unchanged after overview exit');
+});
+
+test('sustained updraft does not wedge the particle pool', () => {
+    // Controller-level regression for the immortal-flake bug: with a
+    // strong fixed upward wind the pool must keep draining, not fill
+    // up until every spawn fails.
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer, {
+        ...SNOW_SETTINGS,
+        windStrength: 1,
+        windDirectionMode: 'fixed',
+        windDirection: 270,
+        gusts: false,
+    });
+    for (let i = 0; i < 300; i++)
+        controller.tick(100);
+    ok(renderer.particleCount < 100,
+        `pool drained under updraft, got ${renderer.particleCount}`);
 });
