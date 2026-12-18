@@ -64,6 +64,23 @@ How it behaves:
   extensions usually do not have; if it silently fails, search for
   your city once and it will be used from then on.
 
+## Gnomes
+
+Small gnomes occasionally visit the bottom panel — but only while
+the computer is idle. Leave the machine alone for about a minute
+and the first one walks in from a screen edge; the longer the
+idle stretch, the more join (up to three, each with its own look
+and gait). The moment you touch the keyboard or mouse they finish
+what they are doing and walk off.
+
+What they do depends on the weather: while it is snowing they
+shovel, otherwise they put up an umbrella and take a nap — even in
+the rain. Gnomes hide with the overview and disappear at once when
+the master switch or the Creatures "Gnomes" toggle in preferences
+is off. They are pure decoration: click-through, capped at three,
+and drawn on a slow timer of their own that stays off the weather
+simulation's hot path.
+
 ## Tests
 
 The simulation modules are pure JavaScript, tested without the shell:
