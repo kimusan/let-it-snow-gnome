@@ -133,7 +133,7 @@ test('tick exceptions are counted, not thrown', () => {
     ok(renderer.clearCount >= 1, 'renderer was cleared on self-disable');
 });
 
-test('occluded pile segments are scraped off', () => {
+test('occluded pile segments are plowed into a bank', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);
     for (let i = 0; i < 120; i++)
@@ -141,13 +141,32 @@ test('occluded pile segments are scraped off', () => {
     const profile = renderer.profiles.get('win1');
     const before = profile.totalSnow();
     ok(before > 0, 'pile exists before occlusion');
-    // Another window slides over the left half of win1.
+    // Another window slides over the left half of win1: the covered
+    // snow is plowed into a bank, not shed as flakes.
     controller.onSurfacesChanged([{ ...WIN, covered: [[0, 250]] }]);
-    const after = profile.totalSnow();
-    ok(after < before, `covered snow shed, got ${after} vs ${before}`);
-    ok(after > 0, 'snow outside the covered range survives');
     controller.tick(33);
-    ok(renderer.particleCount > 0, 'scraped snow became free flakes');
+    equal(profile.heightAt(10), 0, 'covered column empty at draw time');
+    const after = profile.totalSnow();
+    ok(after >= before, `mass preserved (plow, no flake line), ${before} -> ${after}`);
+    ok(after > 0, 'snow survives outside the covered range');
+});
+
+test('covered segments stay empty at draw time despite slumping', () => {
+    // Slumping refills a scraped gap from taller neighbors every
+    // step; scraping must therefore run AFTER the slump, right before
+    // the draw, or a thin wedge of snow shows in front of the
+    // occluding window.
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    for (let i = 0; i < 300; i++)
+        controller.tick(250);
+    const profile = renderer.profiles.get('win1');
+    ok(profile.totalSnow() > 5, 'tall pile exists');
+    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 250]] }]);
+    controller.tick(100);
+    controller.tick(100);
+    equal(profile.heightAt(10), 0, 'covered column empty at draw time');
+    equal(profile.heightAt(200), 0, 'covered column empty at draw time (2)');
 });
 
 test('overview freezes occlusion scraping', () => {
@@ -156,10 +175,18 @@ test('overview freezes occlusion scraping', () => {
     for (let i = 0; i < 120; i++)
         controller.tick(250);
     const before = renderer.profiles.get('win1').totalSnow();
+    ok(before > 5, 'pile exists');
+    // Cover the whole width: if scraping ran, the pile would be gone.
     controller.setOverviewVisible(true);
-    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 250]] }]);
-    equal(renderer.profiles.get('win1').totalSnow(), before,
-        'no scraping while the overview is visible');
+    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 500]] }]);
+    controller.tick(33);
+    const during = renderer.profiles.get('win1').totalSnow();
+    ok(during >= before, `no scraping while the overview is visible (${before} -> ${during})`);
+    controller.setOverviewVisible(false);
+    controller.onSurfacesChanged([{ ...WIN, covered: [[0, 500]] }]);
+    controller.tick(33);
+    ok(renderer.profiles.get('win1').totalSnow() < during,
+        'scraping resumes once the overview closes');
 });
 
 test('weather-enabled false clears and freezes the weather', () => {

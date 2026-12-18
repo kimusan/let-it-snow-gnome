@@ -107,42 +107,25 @@ export class WeatherController {
                 // Position follows the surface; a real width change
                 // resamples the pile mass-preservingly (window resize).
                 entry.surface = s;
+                entry.covered = s.covered || [];
                 if (!this._overviewVisible &&
                     Math.abs(s.w - entry.profile.width) > 2)
                     entry.profile.resizeTo(s.w);
                 // Snow under a window that slid over the edge is
-                // scraped off: the overlay draws above all windows, so
-                // keeping it would float it over the occluder. Falling
-                // flakes never re-supply covered segments - they hit
-                // the occluder's top edge first.
-                if (!this._overviewVisible && s.covered && s.covered.length > 0)
-                    this._scrapeCovered(entry, s.covered);
+                // scraped in _tickInner - after slumping, immediately
+                // before the draw, so the slumped-into-gap snow cannot
+                // be painted over the occluder.
             } else {
                 this._profiles.set(s.id, {
                     surface: s,
                     profile: new DepthProfile({ width: s.w }),
+                    covered: s.covered || [],
                 });
             }
         }
         for (const id of [...this._profiles.keys()]) {
             if (!next.has(id))
                 this.onSurfaceRemoved(id);
-        }
-    }
-
-    _scrapeCovered(entry, covered) {
-        for (const [lo, hi] of covered) {
-            const flakes = entry.profile.detachRange(lo, hi, 0, 120);
-            for (const f of flakes) {
-                this._particles.spawn(
-                    ParticleType.SNOW,
-                    entry.surface.x + f.x,
-                    entry.surface.y + f.y,
-                    f.vx,
-                    f.vy,
-                    { force: true }
-                );
-            }
         }
     }
 
@@ -323,6 +306,27 @@ export class WeatherController {
             for (const e of events)
                 this.onFreeEvent(e, entry);
         }
+
+        // Occlusion plow: last mutation before the draw. Slumping
+        // refills plowed gaps from taller neighbors every step, so
+        // running it any earlier would let a wedge of snow be painted
+        // over the occluding window. The covered snow is pushed into a
+        // bank at the nearest exposed column (plow-style, no loose
+        // flakes); if the whole edge is covered, it vanishes. Frozen
+        // while the overview is visible, like profile resizing.
+        if (!this._overviewVisible) {
+            for (const entry of this._profiles.values()) {
+                if (entry.covered.length > 0 && entry.profile.hasContent()) {
+                    for (const [lo, hi] of entry.covered) {
+                        if (entry.profile.hasContentInRange(lo, hi)) {
+                            entry.profile.plowCovered(entry.covered);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
         this.lastSimMs = Date.now() - simStart;
 
         // Draw phase.

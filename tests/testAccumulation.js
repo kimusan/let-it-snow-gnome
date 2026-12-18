@@ -76,24 +76,39 @@ test('resize preserves mass at the far edge', () => {
         `far-edge mass preserved when shrinking, got ${p.totalSnow()}`);
 });
 
-test('detachRange sheds only the covered columns and wipes water', () => {
+test('plowCovered pushes covered snow to the nearest exposed column', () => {
     const p = new DepthProfile({ width: 600, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
-    p.addSnow(100, 10);
     p.addSnow(300, 10);
-    p.addSnow(500, 10);
+    p.addSnow(100, 10);
     p.addWater(300, 3);
     const before = p.totalSnow();
-    const flakes = p.detachRange(250, 350, 0, 100);
-    // Only the column at x=300 held snow in the range; empty covered
-    // columns must not produce phantom flakes.
-    equal(flakes.length, 1, `one flake for one snowy covered column, got ${flakes.length}`);
-    equal(flakes[0].amount, 10, 'flake carries the full column');
-    equal(p.totalSnow(), before - 10, 'only the covered column shed');
-    equal(p.heightAt(100), 10, 'snow left of the range survives');
-    equal(p.heightAt(500), 10, 'snow right of the range survives');
+    p.plowCovered([[250, 350]]);
+    equal(p.totalSnow(), before, 'mass preserved on the profile');
     equal(p.heightAt(300), 0, 'covered column emptied');
-    equal(p.waterHeightAt(300), 0, 'water in the covered column wiped');
-    ok(flakes[0].y <= 0 && flakes[0].amount > 0, 'flake starts above the edge line');
+    equal(p.waterHeightAt(300), 0, 'water wiped');
+    equal(p.heightAt(100), 10, 'distant snow untouched');
+    ok(p.heightAt(244) > 0, 'bank formed just outside the covered range');
+});
+
+test('plowCovered drops mass when the whole edge is covered', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(60, 20);
+    p.plowCovered([[0, 120]]);
+    equal(p.totalSnow(), 0, 'nowhere exposed: mass vanishes');
+});
+
+test('plowCovered settles between adjacent covered segments without ping-pong', () => {
+    const p = new DepthProfile({ width: 300, resolution: 6, edgeLimit: 1000, slopeThreshold: 10 });
+    p.addSnow(130, 10); // inside the left covered segment, near the gap
+    p.plowCovered([[0, 140], [160, 300]]);
+    equal(p.totalSnow(), 10, 'mass preserved');
+    equal(p.heightAt(130), 0, 'covered column emptied');
+    ok(p.heightAt(144) > 0, 'snow moved into the exposed gap');
+    // Idempotence: re-plowing the same segments must not bounce the
+    // bank back into a covered zone.
+    p.plowCovered([[0, 140], [160, 300]]);
+    equal(p.totalSnow(), 10, 'mass still preserved on second pass');
+    equal(p.heightAt(144), 10, 'bank stayed in the gap');
 });
 
 test('resize preserves mass and resamples columns', () => {

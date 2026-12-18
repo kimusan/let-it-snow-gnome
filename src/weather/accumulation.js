@@ -283,40 +283,110 @@ export class DepthProfile {
         return events;
     }
 
+    /** Cheap early-out: any snow or water anywhere on the profile. */
+    hasContent() {
+        for (let i = 0; i < this._n; i++) {
+            if (this._columns[i] > 0 || this._water[i] > 0)
+                return true;
+        }
+        return false;
+    }
+
     /**
-     * Scrape off every column overlapping [x0, x1] (a window moved over
-     * the pile). Unlike detach() this is all-or-nothing per column and
-     * also wipes the water field there; the snow returns as loose
-     * flakes so it visibly falls away. Coordinates are profile-local.
+     * Cheap allocation-free check for snow or water in [x0, x1], so
+     * the per-tick occlusion scrape can skip ranges with nothing to
+     * shed without building flake arrays.
      */
-    detachRange(x0, x1, vx, vy) {
-        const flakes = [];
+    hasContentInRange(x0, x1) {
         if (!(x1 > x0))
-            return flakes;
-        const cols = this._columns;
+            return false;
         const res = this.resolution;
         const half = res / 2;
         for (let i = 0; i < this._n; i++) {
             const colLo = i * res - half;
-            if (colLo + res <= x0 || colLo >= x1)
+            if (colLo + res <= x0)
+                continue;
+            if (colLo >= x1)
+                break;
+            if (this._columns[i] > 0 || this._water[i] > 0)
+                return true;
+        }
+        return false;
+    }
+
+    /**
+     * Plow covered columns' snow into a bank at the nearest exposed
+     * column (a window slid over the pile, like a plow pushing snow
+     * aside). No loose flakes. Water in covered columns is wiped. If
+     * the whole edge is covered there is nowhere legal to show snow,
+     * so the mass vanishes. Coordinates are profile-local.
+     */
+    plowCovered(covered) {
+        if (!covered || covered.length === 0)
+            return;
+        const res = this.resolution;
+        const half = res / 2;
+        const n = this._n;
+        // Column covered flags ride the reused transfers buffer; the
+        // plow runs after step(), which no longer needs it this tick.
+        const flags = this._transfers;
+        flags.fill(0);
+        for (const [lo, hi] of covered) {
+            for (let i = 0; i < n; i++) {
+                const colLo = i * res - half;
+                if (colLo + res <= lo)
+                    continue;
+                if (colLo >= hi)
+                    break;
+                flags[i] = 1;
+            }
+        }
+        // Columns past the surface's right edge are not real ledge:
+        // they must never receive a bank, and a pile whose only
+        // "exposed" columns are phantom ones has nowhere to go.
+        for (let i = 0; i < n; i++) {
+            if (i * res - half >= this.width)
+                flags[i] = 1;
+        }
+        let anyExposed = false;
+        for (let i = 0; i < n; i++) {
+            if (!flags[i]) {
+                anyExposed = true;
+                break;
+            }
+        }
+        if (!anyExposed) {
+            this._columns.fill(0);
+            this._water.fill(0);
+            this.isDirty = true;
+            return;
+        }
+        for (let i = 0; i < n; i++) {
+            if (!flags[i])
                 continue;
             this._water[i] = 0;
-            if (cols[i] <= 0)
+            const snow = this._columns[i];
+            if (snow <= 0)
                 continue;
-            const amount = cols[i];
-            cols[i] = 0;
-            const jitter = (Math.random() - 0.5) * 120;
-            flakes.push({
-                x: this.columnX(i),
-                y: -amount,
-                vx: Math.max(-MAX_FLAKE_SPEED, Math.min(MAX_FLAKE_SPEED, vx + jitter)),
-                vy: Math.max(-MAX_FLAKE_SPEED, Math.min(MAX_FLAKE_SPEED, vy)),
-                amount,
-            });
+            this._columns[i] = 0;
+            // Nearest exposed column, left checked first on ties.
+            let j = -1;
+            for (let d = 1; d < n; d++) {
+                const l = i - d;
+                if (l >= 0 && !flags[l]) {
+                    j = l;
+                    break;
+                }
+                const r = i + d;
+                if (r < n && !flags[r]) {
+                    j = r;
+                    break;
+                }
+            }
+            if (j >= 0)
+                this._columns[j] += snow;
         }
-        if (flakes.length > 0 || x1 > x0)
-            this.isDirty = true;
-        return flakes;
+        this.isDirty = true;
     }
 
     /**
