@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Measure content bounds of every frame in the gnome sprite sheets.
+
+Build-time tool: writes gnomes/gnomeN.json beside each sheet with
+per-frame alpha content bounds (the 4x4 grid is a loose layout;
+1254 is not divisible by 4, so frames are cut by measured content,
+not grid arithmetic). The JSONs are committed; the extension never
+runs Python.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+SHEETS = ["gnome1", "gnome2", "gnome3"]
+COLS = ROWS = 4
+ALPHA_THRESHOLD = 32
+
+
+def content_bounds(img, x0, y0, x1, y1):
+    """Tight bounds of pixels with alpha above threshold in the
+    given half-open rectangle."""
+    a = img.split()[3]
+    left = right = top = bottom = None
+    for y in range(y0, y1):
+        row = a.crop((x0, y, x1, y + 1))
+        if row.getextrema()[1] > ALPHA_THRESHOLD:
+            if top is None:
+                top = y
+            bottom = y
+    if top is None:
+        return None
+    for x in range(x0, x1):
+        col = a.crop((x, top, x + 1, bottom + 1))
+        if col.getextrema()[1] > ALPHA_THRESHOLD:
+            if left is None:
+                left = x
+            right = x
+    return left, top, right + 1 - left, bottom + 1 - top  # x, y, w, h
+
+
+def main():
+    root = Path(__file__).resolve().parent.parent / "gnomes"
+    for name in SHEETS:
+        img = Image.open(root / f"{name}.png").convert("RGBA")
+        w, h = img.size
+        frames = []
+        for row in range(ROWS):
+            for col in range(COLS):
+                # Quadrant scan range: integer pixel boundaries,
+                # last quadrant absorbs the fractional remainder.
+                x0 = round(col * w / COLS)
+                x1 = round((col + 1) * w / COLS)
+                y0 = round(row * h / ROWS)
+                y1 = round((row + 1) * h / ROWS)
+                b = content_bounds(img, x0, y0, x1, y1)
+                if b is None:
+                    sys.exit(f"{name}: empty quadrant row={row} col={col}")
+                x, y, fw, fh = b
+                frames.append({"row": row, "col": col,
+                               "x": x, "y": y, "w": fw, "h": fh})
+        out = {"sheet": f"{name}.png", "cell": {"cols": COLS, "rows": ROWS},
+               "frames": frames}
+        (root / f"{name}.json").write_text(json.dumps(out, indent=2) + "\n")
+        sizes = [f["w"] for f in frames]
+        print(f"{name}: {len(frames)} frames, w {min(sizes)}-{max(sizes)}, "
+              f"h {min(f['h'] for f in frames)}-{max(f['h'] for f in frames)}")
+
+
+if __name__ == "__main__":
+    main()
