@@ -8,13 +8,11 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, ACTIONS } from './gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, MARGIN } from './gnomeBrain.js';
 import { SafeTicker } from '../watchdog.js';
 
 const TICK_MS = 125; // 8 fps
 const JOURNAL_EVERY_MS = 30000;
-// "Active" means any input within the last 10s.
-const ACTIVE_MS = 10000;
 // Display sizing: gnome height tracks the feet line's own height,
 // clamped (spec).
 const MIN_H = 30;
@@ -59,8 +57,7 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
 }
 
 export class GnomeLayer {
-    constructor({ settings, stage, monitor, worldProvider, shellProxy, dir }) {
-        this._settings = settings;
+    constructor({ stage, monitor, worldProvider, shellProxy, dir }) {
         this._stage = stage;
         this._monitor = monitor; // primary monitor index
         this._worldProvider = worldProvider;
@@ -73,13 +70,13 @@ export class GnomeLayer {
         this._timer = 0;
         this._ticker = null;
         this._journalAcc = 0;
-        this._enabled = false;
+        this._journalCostUs = 0;
+        this._journalTicks = 0;
     }
 
     enable() {
         this.disable();
         this._textures = this._loadTextures();
-        this._enabled = true;
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -97,7 +94,6 @@ export class GnomeLayer {
     }
 
     disable() {
-        this._enabled = false;
         if (this._timer) {
             GLib.source_remove(this._timer);
             this._timer = 0;
@@ -197,7 +193,8 @@ export class GnomeLayer {
             const stageActor = this._stage.monitorActors.get(this._monitor);
             if (!stageActor)
                 continue;
-            const startX = facing === 1 ? -80 : this._panelWidth() + 80;
+            const startX = facing === 1
+                ? -MARGIN : this._panelWidth() + MARGIN;
             const brain = new Gnome({ personality,
                 random: this._random, startX, facing,
                 panelWidth: this._panelWidth(),
@@ -223,26 +220,22 @@ export class GnomeLayer {
             const state = g.brain.step(dtMs, world);
             this._syncActor(g, state);
         }
-        this._cullGone();
+        // Gone gnomes are NOT culled here: the director must see
+        // them in the next update's population to report them as
+        // departures (which is what frees their arrival slot).
+        // The director's departures loop above destroys them one
+        // tick later; they are invisible in the meantime.
 
         this._journalAcc += dtMs;
+        this._journalCostUs += GLib.get_monotonic_time() - start;
+        this._journalTicks++;
         if (this._journalAcc >= JOURNAL_EVERY_MS) {
             this._journalAcc = 0;
-            const costMs = (GLib.get_monotonic_time() - start) / 1000;
-            console.log(`[let-it-snow] gnomes: n=${this._gnomes.length} cost=${costMs.toFixed(2)}ms`);
-        }
-    }
-
-    _cullGone() {
-        for (let i = this._gnomes.length - 1; i >= 0; i--) {
-            if (this._gnomes[i].brain._state === 'gone') {
-                try {
-                    this._gnomes[i].actor.destroy();
-                } catch (e) {
-                    // stage gone
-                }
-                this._gnomes.splice(i, 1);
-            }
+            const meanMs = this._journalTicks > 0
+                ? this._journalCostUs / this._journalTicks / 1000 : 0;
+            console.log(`[let-it-snow] gnomes: n=${this._gnomes.length} mean=${meanMs.toFixed(3)}ms`);
+            this._journalCostUs = 0;
+            this._journalTicks = 0;
         }
     }
 

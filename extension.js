@@ -58,9 +58,8 @@ export default class LetItSnowExtension extends Extension {
         this._idleMonitor = Main.layoutManager.idleMonitor ??
             global.backend.get_core_idle_monitor();
         this._gnomeLayer = new GnomeLayer({
-            settings: this._settings,
             stage: this._stage,
-            monitor: 0, // primary
+            monitor: Main.layoutManager.primaryIndex,
             dir: this.path,
             shellProxy: {
                 idleMonitor: this._idleMonitor,

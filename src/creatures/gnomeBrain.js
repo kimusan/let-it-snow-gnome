@@ -11,7 +11,8 @@ const FRAME_MS = 1000 / ACTION_FPS;
 const FRAMES_PER_LOOP = 4;
 // How far off-screen a gnome starts and must reach to be gone,
 // and how far from the panel edges acting spots are chosen.
-const MARGIN = 80;
+// Exported: the glue uses it for arrival start positions.
+export const MARGIN = 80;
 
 function pickAction(snowing, random) {
     if (snowing)
@@ -149,8 +150,11 @@ export class Gnome {
 
         out.x = this._x;
         out.facing = this._facing;
-        out.action = this._state === 'entering' || this._state === 'leaving'
-            ? ACTIONS.indexOf('walk') : this._action;
+        // Never emit a null action: a gnome turned around during
+        // entering reaches gone without ever acting, and the glue
+        // indexes its texture table with this value (review C1).
+        out.action = this._state === 'acting' && this._action !== null
+            ? this._action : ACTIONS.indexOf('walk');
         out.frame = this._frame;
         out.visible = this._state !== 'gone' && !this._hidden;
         out.done = this._state === 'gone';
@@ -159,11 +163,11 @@ export class Gnome {
 }
 
 // Population cadence (spec): first arrival after 60s idle, each
-// further gnome 45s later, at most 3 concurrent (one per
-// personality). User activity resets the phase; a departed gnome
-// frees its slot so long idle stretches see a slow trickle of
-// visits, matching the design's "the director may send a fresh
-// one later".
+// further gnome 45s after the previous ARRIVAL (not per present
+// gnome - that would instantly backfill the panel the moment a
+// visit ends), at most 3 concurrent (one per personality). User
+// activity resets the phase; departures free concurrency slots
+// so long idle stretches see a spaced trickle of visits.
 const FIRST_ARRIVAL_MS = 60000;
 const ARRIVAL_STEP_MS = 45000;
 const MAX_CONCURRENT = 3;
@@ -172,7 +176,7 @@ const PERSONALITIES = [0, 1, 2];
 export class GnomeDirector {
     constructor({ random }) {
         this._random = random;
-        this._sent = 0; // arrivals sent in the current idle phase
+        this._lastArrivalIdle = null; // idleMs at the last arrival
         this._out = { arrivals: [], departures: [] };
     }
 
@@ -182,27 +186,26 @@ export class GnomeDirector {
         out.departures.length = 0;
 
         for (const g of world.population) {
-            if (g._state === 'gone') {
+            if (g._state === 'gone')
                 out.departures.push(g);
-                // The slot frees up for a future arrival.
-                this._sent = Math.max(0, this._sent - 1);
-            }
         }
 
         if (world.active)
-            this._sent = 0;
+            this._lastArrivalIdle = null;
 
         if (world.masterEnabled && world.creaturesEnabled && !world.active) {
-            const threshold = FIRST_ARRIVAL_MS +
-                world.population.length * ARRIVAL_STEP_MS;
-            if (world.idleMs >= threshold && this._sent < MAX_CONCURRENT) {
+            const need = this._lastArrivalIdle === null
+                ? FIRST_ARRIVAL_MS
+                : this._lastArrivalIdle + ARRIVAL_STEP_MS;
+            if (world.idleMs >= need &&
+                world.population.length < MAX_CONCURRENT) {
                 const present = new Set(
                     world.population.map(g => g.personality));
                 const free = PERSONALITIES.filter(p => !present.has(p));
                 if (free.length > 0) {
                     out.arrivals.push(
                         free[Math.floor(this._random.next() * free.length)]);
-                    this._sent++;
+                    this._lastArrivalIdle = world.idleMs;
                 }
             }
         }

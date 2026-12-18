@@ -28,6 +28,35 @@ test('shovelling requires snow; not snowing picks umbrella or sleep', () => {
         g.step(16, { active: false, snowing: true,
             masterEnabled: true, creaturesEnabled: true });
     ok(g._action === ACTIONS.indexOf('shovel'));
+    const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0, 0),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    for (let i = 0; i < 100; i++)
+        g2.step(16, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+    ok(g2._action === ACTIONS.indexOf('umbrella') ||
+        g2._action === ACTIONS.indexOf('sleep'));
+    ok(g2._action !== ACTIONS.indexOf('shovel'));
+});
+
+test('interrupted walk-in finishes with a valid action throughout', () => {
+    // Review C1: a gnome turned around during entering reaches
+    // gone with _action still null; every step output must still
+    // carry a valid action index for the glue's texture lookup.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    let badAction = false;
+    let done = false;
+    // Exit walk: ~580px at 2x60px/s = ~4.8s; 500 x 16ms covers it.
+    for (let i = 0; i < 500 && !done; i++) {
+        const s = g.step(16, { active: true, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+        if (typeof s.action !== 'number' || s.action < 0 ||
+            s.action >= ACTIONS.length)
+            badAction = true;
+        done = s.done;
+    }
+    ok(done, `visit never ended (state=${g._state})`);
+    ok(!badAction);
 });
 
 test('active user ends the visit within one loop boundary', () => {
@@ -112,23 +141,45 @@ test('director sends no one before 60s idle and when master off', () => {
     equal(r.arrivals.length, 0);
 });
 
-test('director sends one at 60s idle, more at +45s steps, max 3', () => {
-    const d = new GnomeDirector({ random: seqRandom(0, 1, 2) });
+test('director spaces arrivals 45s apart, caps at 3 concurrent', () => {
+    const d = new GnomeDirector({ random: seqRandom(0, 1, 2, 0) });
     let r = d.update(1000, { idleMs: 60000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
-    equal(r.arrivals.length, 1);
-    const pop = [];
+    equal(r.arrivals.length, 1); // first at 60s idle
     r = d.update(1000, { idleMs: 90000, active: false,
-        masterEnabled: true, creaturesEnabled: true, population: pop });
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    equal(r.arrivals.length, 0); // only 30s since the last arrival
+    r = d.update(1000, { idleMs: 105000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    equal(r.arrivals.length, 1); // 45s since the last arrival
+    r = d.update(1000, { idleMs: 150000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}, {}] });
+    equal(r.arrivals.length, 1); // third
+    r = d.update(1000, { idleMs: 200000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}, {}, {}] });
+    equal(r.arrivals.length, 0); // max 3 concurrent
+});
+
+test('departures free concurrency for a spaced refill', () => {
+    const d = new GnomeDirector({ random: seqRandom(0, 1, 0) });
+    d.update(16, { idleMs: 60000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    d.update(16, { idleMs: 105000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    // Both leave; the director reports them and the glue discards
+    // them, so the next update sees an empty panel.
+    let r = d.update(16, { idleMs: 110000, active: false,
+        masterEnabled: true, creaturesEnabled: true,
+        population: [{ _state: 'gone' }, { _state: 'gone' }] });
+    equal(r.departures.length, 2);
+    // Only 5s since the last arrival: no instant backfill.
+    r = d.update(16, { idleMs: 120000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 0);
+    // 45s past the last arrival: a fresh gnome may come.
+    r = d.update(16, { idleMs: 151000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 1);
-    pop.push({});
-    r = d.update(1000, { idleMs: 135000, active: false,
-        masterEnabled: true, creaturesEnabled: true, population: pop });
-    equal(r.arrivals.length, 1);
-    pop.push({});
-    r = d.update(1000, { idleMs: 180000, active: false,
-        masterEnabled: true, creaturesEnabled: true, population: pop });
-    equal(r.arrivals.length, 0); // max 3
 });
 
 test('activity resets the arrival clock', () => {
