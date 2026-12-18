@@ -3,12 +3,18 @@ import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 import Cairo from 'cairo';
 import { ParticleType } from '../weather/particles.js';
+import { sideStreakLength } from './renderer.js';
 
 // Snow pile canvas height (px); edgeLimit (40) stays below this.
 const PROFILE_MAX_DEPTH = 64;
 const SNOW_TEX = 10;
 const RAIN_TEX_W = 4;
 const RAIN_TEX_H = 18;
+const SPLASH_TEX = 4;
+// Side streaks: width (px) and the minimum flow length (px) below
+// which the streak is not worth an actor.
+const STREAK_WIDTH = 3;
+const STREAK_MIN_PX = 2;
 
 /**
  * Particle textures are generated as premultiplied RGBA pixels in JS
@@ -81,6 +87,7 @@ export class ClutterRenderer {
         try {
             this._snowTex = makeBlobImage(SNOW_TEX, 1, 1, 1);
             this._rainTex = makeStreakImage(RAIN_TEX_W, RAIN_TEX_H);
+            this._splashTex = makeBlobImage(SPLASH_TEX, 0.55, 0.72, 0.95);
             this._textured = true;
         } catch (e) {
             this._textured = false;
@@ -104,11 +111,14 @@ export class ClutterRenderer {
 
     _applyParticleLook(actor, type) {
         if (this._textured) {
-            actor.content = type === ParticleType.RAIN ? this._rainTex : this._snowTex;
+            actor.content =
+                type === ParticleType.RAIN ? this._rainTex :
+                type === ParticleType.SPLASH ? this._splashTex :
+                this._snowTex;
         } else {
-            actor.background_color = type === ParticleType.RAIN
-                ? Clutter.Color.from_string('rgba(153,191,240,0.7)')[1]
-                : Clutter.Color.from_string('rgba(255,255,255,0.8)')[1];
+            actor.background_color = type === ParticleType.SNOW
+                ? Clutter.Color.from_string('rgba(255,255,255,0.8)')[1]
+                : Clutter.Color.from_string('rgba(153,191,240,0.7)')[1];
         }
     }
 
@@ -180,6 +190,10 @@ export class ClutterRenderer {
                         actor.set_size(RAIN_TEX_W, RAIN_TEX_H);
                         actor._lisHalfW = RAIN_TEX_W / 2;
                         actor._lisHalfH = RAIN_TEX_H / 2;
+                    } else if (p.type === ParticleType.SPLASH) {
+                        actor.set_size(SPLASH_TEX, SPLASH_TEX);
+                        actor._lisHalfW = SPLASH_TEX / 2;
+                        actor._lisHalfH = SPLASH_TEX / 2;
                     } else {
                         actor.set_size(SNOW_TEX, SNOW_TEX);
                         actor._lisHalfW = SNOW_TEX / 2;
@@ -216,7 +230,7 @@ export class ClutterRenderer {
 
     syncSurfaces(surfaceMap) {
         const seen = new Set();
-        for (const [id, { rect }] of surfaceMap) {
+        for (const [id, { rect, profile }] of surfaceMap) {
             seen.add(id);
             const monitor = rect.monitor ?? 0;
             const ma = this._monitorActor(monitor);
@@ -229,7 +243,7 @@ export class ClutterRenderer {
                     width: rect.w,
                     height: PROFILE_MAX_DEPTH,
                 });
-                entry = { area, profile: null, monitor };
+                entry = { area, profile: null, monitor, streakL: null, streakR: null };
                 area.visible = this._pilesVisible;
                 // GNOME 46 St: the repaint signal carries no parameters;
                 // the Cairo context comes from get_context().
@@ -241,29 +255,101 @@ export class ClutterRenderer {
                 entry.area.set_size(rect.w, PROFILE_MAX_DEPTH);
             if (entry.monitor !== monitor) {
                 entry.monitor = monitor;
-                this._monitorActor(monitor)?.add_child(entry.area);
+                const maNew = this._monitorActor(monitor);
+                maNew?.add_child(entry.area);
+                for (const key of ['streakL', 'streakR']) {
+                    if (entry[key])
+                        maNew?.add_child(entry[key]);
+                }
             }
             const ma2 = this._monitorActor(entry.monitor);
             entry.area.set_position(rect.x - ma2.x, rect.y - ma2.y - PROFILE_MAX_DEPTH);
+            this._syncStreaks(entry, rect, profile, ma2);
         }
         for (const [id, entry] of [...this._profileAreas]) {
             if (!seen.has(id)) {
                 entry.area.destroy();
+                for (const key of ['streakL', 'streakR']) {
+                    if (entry[key])
+                        entry[key].destroy();
+                }
                 this._profileAreas.delete(id);
             }
         }
     }
 
     /**
+     * Water overflow runs down the window's side edges: one thin
+     * translucent line per side, hanging from the top corner, its
+     * length proportional to that side's flow. Positions and heights
+     * are cached in JS shadows so unchanged streaks cost no FFI.
+     */
+    _syncStreaks(entry, rect, profile, monitorActor) {
+        this._syncOneStreak(entry, 'streakL',
+            sideStreakLength(profile ? profile.leftFlow : 0),
+            rect.x, rect.y, monitorActor);
+        this._syncOneStreak(entry, 'streakR',
+            sideStreakLength(profile ? profile.rightFlow : 0),
+            rect.x + rect.w - STREAK_WIDTH, rect.y, monitorActor);
+    }
+
+    _syncOneStreak(entry, key, len, x, y, monitorActor) {
+        if (len < STREAK_MIN_PX) {
+            const streak = entry[key];
+            if (streak?._lisFlowVisible) {
+                streak._lisFlowVisible = false;
+                streak.visible = false;
+            }
+            return;
+        }
+        let streak = entry[key];
+        if (!streak) {
+            streak = new Clutter.Actor({
+                reactive: false,
+                visible: false,
+                width: STREAK_WIDTH,
+                height: STREAK_MIN_PX,
+            });
+            streak.background_color =
+                Clutter.Color.from_string('rgba(140,180,235,0.35)')[1];
+            streak._lisFlowVisible = false;
+            streak._lisLen = -1;
+            streak._lisX = NaN;
+            streak._lisY = NaN;
+            entry[key] = streak;
+            monitorActor.add_child(streak);
+        }
+        if (streak._lisX !== x || streak._lisY !== y) {
+            streak.set_position(x - monitorActor.x, y - monitorActor.y);
+            streak._lisX = x;
+            streak._lisY = y;
+        }
+        if (Math.abs(streak._lisLen - len) > 4) {
+            streak.set_height(Math.round(len));
+            streak._lisLen = len;
+        }
+        streak._lisFlowVisible = true;
+        if (this._pilesVisible && !streak.visible)
+            streak.visible = true;
+    }
+
+    /**
      * Hide or show all pile overlays. Piles are hidden while the
      * overview is up (window thumbnails get no snow ledges) and
      * restored when it has fully closed. Particles keep falling.
+     * Side streaks follow the same rule - thumbnails get no water
+     * lines either.
      */
     setPilesVisible(visible) {
         this._pilesVisible = !!visible;
         for (const [, entry] of this._profileAreas) {
             try {
                 entry.area.visible = this._pilesVisible;
+                for (const key of ['streakL', 'streakR']) {
+                    const streak = entry[key];
+                    if (streak)
+                        streak.visible = this._pilesVisible && streak._lisFlowVisible;
+                }
             } catch (e) {
                 // an area destroyed mid-iteration is simply gone
             }
@@ -339,6 +425,13 @@ export class ClutterRenderer {
                 entry.area.destroy();
             } catch (e) {
                 console.warn(`[let-it-snow] profile area destroy failed: ${e.message}`);
+            }
+            for (const key of ['streakL', 'streakR']) {
+                try {
+                    entry[key]?.destroy();
+                } catch (e) {
+                    console.warn(`[let-it-snow] streak destroy failed: ${e.message}`);
+                }
             }
         }
         this._profileAreas.clear();

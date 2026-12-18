@@ -20,6 +20,20 @@
 // NullRenderer records calls so the controller can be tested without
 // the shell; it is also the reference implementation of the contract.
 
+// Side streaks: translucent water lines running down a window's side
+// edges while overflow flows toward them. Length per unit of side
+// flow (px) and the hard cap (px) - a streak must never outgrow the
+// window it runs down.
+const STREAK_PX_PER_FLOW = 0.5;
+const STREAK_MAX_PX = 250;
+
+/** Streak length (px) for a side-flow amount; 0 when there is no flow. */
+export function sideStreakLength(flow) {
+    if (!(flow > 0))
+        return 0;
+    return Math.min(STREAK_MAX_PX, flow * STREAK_PX_PER_FLOW);
+}
+
 export class NullRenderer {
     constructor() {
         this.profiles = new Map();

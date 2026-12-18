@@ -22,6 +22,13 @@ const MAX_TICK_MS = 250;
 const PROFILE_REDRAW_MS = 100;
 // Failures tolerated before the effect disables itself.
 const MAX_FAILURES = 3;
+// Splash crowns: droplets tossed up per rain impact, their speed
+// ranges (px/s) and lifetime (ms). Cosmetic only - no weather mass.
+const CROWN_DROPLETS = 3;
+const CROWN_SPREAD = 160;
+const CROWN_UP_MIN = 80;
+const CROWN_UP_RANGE = 160;
+const CROWN_TTL_MS = 350;
 
 /**
  * Owns the whole simulation: wind, particles, per-surface profiles.
@@ -173,9 +180,10 @@ export class WeatherController {
 
     /**
      * Shake-off: a window moving faster than the shake threshold sheds a
-     * proportional fraction of its pile, as flakes carrying the window's
-     * velocity. No-op for surfaces that do not exist or speeds below the
-     * threshold; fully disabled when the shakeoff setting is off.
+     * proportional fraction of its pile as flakes carrying the window's
+     * velocity, and flings the water sheen off as loose droplets. No-op
+     * for surfaces that do not exist or speeds below the threshold;
+     * fully disabled when the shakeoff setting is off.
      */
     applyWindowMotion(id, { vx = 0, vy = 0, speed = 0 } = {}) {
         if (this.failed || !this._settings.shakeoff)
@@ -184,16 +192,31 @@ export class WeatherController {
         if (intensity <= 0)
             return;
         const entry = this._profiles.get(id);
-        if (!entry || entry.profile.totalSnow() <= 0)
+        if (!entry)
             return;
-        const flakes = entry.profile.detach(intensity, vx, vy);
-        for (const f of flakes) {
+        if (entry.profile.totalSnow() > 0) {
+            const flakes = entry.profile.detach(intensity, vx, vy);
+            for (const f of flakes) {
+                this._particles.spawn(
+                    ParticleType.SNOW,
+                    entry.surface.x + f.x,
+                    entry.surface.y + f.y,
+                    f.vx,
+                    f.vy,
+                    { force: true }
+                );
+            }
+        }
+        // Water slides off a flung window as loose droplets; they carry
+        // the window's horizontal impulse, then fall at rain speed.
+        const drops = entry.profile.shedWater(intensity);
+        for (const d of drops) {
             this._particles.spawn(
-                ParticleType.SNOW,
-                entry.surface.x + f.x,
-                entry.surface.y + f.y,
-                f.vx,
-                f.vy,
+                ParticleType.RAIN,
+                entry.surface.x + d.x,
+                entry.surface.y - 2,
+                vx,
+                0,
                 { force: true }
             );
         }
@@ -320,7 +343,22 @@ export class WeatherController {
                 if (entry)
                     entry.profile.addSnow(landing.x - entry.surface.x, SNOW_PER_FLAKE);
             }
-            for (const splash of this._particles.splashes) {
+        }
+        for (const splash of this._particles.splashes) {
+            // Crown: short-lived droplets tossed up from the impact.
+            // Visual only, so it happens regardless of collection and
+            // never evicts real weather (no force).
+            for (let d = 0; d < CROWN_DROPLETS; d++) {
+                this._particles.spawn(
+                    ParticleType.SPLASH,
+                    splash.x,
+                    splash.y,
+                    (Random.next() - 0.5) * CROWN_SPREAD,
+                    -(CROWN_UP_MIN + Random.next() * CROWN_UP_RANGE),
+                    { ttl: CROWN_TTL_MS }
+                );
+            }
+            if (s.collectOnWindows) {
                 const entry = this._profiles.get(splash.surfaceId);
                 if (entry)
                     entry.profile.addWater(splash.x - entry.surface.x, WATER_PER_DROP);

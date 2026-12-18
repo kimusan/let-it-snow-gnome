@@ -191,3 +191,29 @@ test('updraft-blown flakes die above the screen', () => {
         system.step(100, { vx: 0, vy: -600 }, [GROUND], bounds);
     equal(system.size(), 0, 'rising flake culled above the bounds');
 });
+
+test('splash droplets expire by ttl', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    system.spawn(ParticleType.SPLASH, 500, 600, 50, -150, { ttl: 300 });
+    equal(system.size(), 1, 'droplet alive at spawn');
+    for (let i = 0; i < 2; i++)
+        system.step(100, CALM, [GROUND]);
+    equal(system.size(), 1, 'droplet alive before ttl');
+    system.step(100, CALM, [GROUND]);
+    equal(system.size(), 0, 'droplet died at ttl');
+});
+
+test('splash droplets arc ballistically and never collide', () => {
+    const surface = { id: 'win1', kind: 'window', x: 0, y: 500, w: 1000, h: 400, exposed: true, monitor: 0 };
+    const system = new ParticleSystem({ budget: 10 });
+    // Tossed upward from just above the surface: it must arc over
+    // the edge without landing, splashing, or sticking to walls.
+    system.spawn(ParticleType.SPLASH, 500, 490, 0, -100, { ttl: 1000 });
+    for (let i = 0; i < 6; i++)
+        system.step(100, CALM, [surface, GROUND]);
+    const p = system.particles.find(q => q.active);
+    ok(p, 'droplet alive through the arc');
+    ok(p.vy > 0, `gravity pulled the droplet back down, got vy ${p.vy}`);
+    equal(system.landings.length + system.splashes.length, 0,
+        'cosmetic droplet produced no collision events');
+});

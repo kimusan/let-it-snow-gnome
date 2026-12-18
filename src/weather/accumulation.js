@@ -103,6 +103,30 @@ export class DepthProfile {
         this.isDirty = true;
     }
 
+    /**
+     * Turn a fraction (0..1) of the water sheen into loose drops
+     * (fast window motion flinging the water off). Mass-conserving:
+     * the returned amounts sum to exactly what was removed. Drop x is
+     * profile-local; the caller spawns particles at the surface edge.
+     */
+    shedWater(fraction) {
+        const f = Math.max(0, Math.min(1, fraction));
+        const drops = [];
+        if (f <= 0)
+            return drops;
+        for (let i = 0; i < this._n; i++) {
+            const w = this._water[i];
+            if (w <= 0)
+                continue;
+            const amount = w * f;
+            this._water[i] -= amount;
+            drops.push({ x: this.columnX(i), amount });
+        }
+        if (drops.length > 0)
+            this.isDirty = true;
+        return drops;
+    }
+
     totalSnow() {
         let sum = 0;
         for (let i = 0; i < this._n; i++)

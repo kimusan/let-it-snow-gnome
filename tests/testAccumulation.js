@@ -131,3 +131,27 @@ test('resize down clamps into range', () => {
     ok(Math.abs(p.totalSnow() - 30) < 0.001, `mass preserved when shrinking, got ${p.totalSnow()}`);
     ok(p.heightAt(299) > 0, 'snow clamped into the smaller profile');
 });
+
+test('shedWater removes a fraction and conserves mass', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6 });
+    p.addWater(30, 3);
+    p.addWater(90, 2);
+    let before = 0;
+    for (let i = 0; i < p.columnCount; i++)
+        before += p.waterHeightAt(p.columnX(i));
+    ok(before > 0, 'water exists before shedding');
+    const drops = p.shedWater(0.5);
+    let after = 0;
+    for (let i = 0; i < p.columnCount; i++)
+        after += p.waterHeightAt(p.columnX(i));
+    const shed = drops.reduce((sum, d) => sum + d.amount, 0);
+    ok(after < before, `water shrank (${before} -> ${after})`);
+    ok(Math.abs(before - after - shed) < 1e-9,
+        `mass conserved: before=${before} after=${after} shed=${shed}`);
+    equal(p.shedWater(0).length, 0, 'zero fraction sheds nothing');
+});
+
+test('shedWater on a dry profile returns nothing', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6 });
+    equal(p.shedWater(1).length, 0, 'no water, no drops');
+});

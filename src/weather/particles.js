@@ -1,10 +1,12 @@
 // Pure module: no gi:// imports, runs under plain gjs.
 
-export const ParticleType = { SNOW: 'snow', RAIN: 'rain' };
+export const ParticleType = { SNOW: 'snow', RAIN: 'rain', SPLASH: 'splash' };
 
 // Terminal fall speed ranges in px/s.
 const SNOW_FALL = [60, 140];
 const RAIN_FALL = [700, 1000];
+// Gravity on cosmetic splash droplets (px/s^2).
+const SPLASH_GRAVITY = 900;
 // How strongly each type is dragged toward the wind velocity.
 const SNOW_DRAG = 1.5;
 const RAIN_DRAG = 0.3;
@@ -24,6 +26,9 @@ export const Random = {
 function makeParticle() {
     return {
         type: null, x: 0, y: 0, vx: 0, vy: 0, fall: 0, life: 0, active: false,
+        // Time-to-live (ms); 0 = no expiry. Splash droplets are
+        // short-lived cosmetics.
+        ttl: 0,
         // Index in the pool (set at spawn), so recycling is O(1).
         poolIdx: -1,
         // Wall-stick state: id of the surface whose side the flake is
@@ -53,7 +58,7 @@ export class ParticleSystem {
         this._splashes = [];
     }
 
-    spawn(type, x, y, vx, vy, { force = false } = {}) {
+    spawn(type, x, y, vx, vy, { force = false, ttl = 0 } = {}) {
         if (this._activeCount >= this._budget) {
             if (!force)
                 return false;
@@ -86,6 +91,7 @@ export class ParticleSystem {
         p.vy = vy;
         p.fall = fallRange[0] + Random.next() * (fallRange[1] - fallRange[0]);
         p.life = 0;
+        p.ttl = ttl || 0;
         p.stickId = null;
         p.stickSide = 0;
         p.active = true;
@@ -163,6 +169,22 @@ export class ParticleSystem {
             const isRain = p.type === ParticleType.RAIN;
             const drag = isRain ? RAIN_DRAG : SNOW_DRAG;
             const windK = isRain ? RAIN_WIND_K : SNOW_WIND_K;
+
+            // Cosmetic splash droplet: pure ballistic motion under
+            // gravity - no wind drag, no collisions, no wall stick.
+            // It is a visual effect, not weather mass, and dies at its
+            // ttl.
+            if (p.type === ParticleType.SPLASH) {
+                p.vy += SPLASH_GRAVITY * dt;
+                p.life += dtMs;
+                if (p.ttl > 0 && p.life >= p.ttl) {
+                    this._kill(p);
+                    continue;
+                }
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                continue;
+            }
 
             // Wall-stick maintenance: a flake plastered against a
             // window side ignores wind and slides straight down. It

@@ -308,3 +308,43 @@ test('sustained updraft does not wedge the particle pool', () => {
     ok(renderer.particleCount < 100,
         `pool drained under updraft, got ${renderer.particleCount}`);
 });
+
+test('rain impact spawns splash crowns', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer, {
+        ...SNOW_SETTINGS,
+        type: 'rain',
+        intensity: 'heavy',
+    });
+    for (let i = 0; i < 40; i++)
+        controller.tick(250);
+    const crowns = controller._particles.particles
+        .filter(p => p.active && p.type === 'splash');
+    ok(crowns.length > 0, `crown droplets alive while rain lands, got ${crowns.length}`);
+});
+
+test('fast window motion sheds the water sheen', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer, {
+        ...SNOW_SETTINGS,
+        type: 'rain',
+        intensity: 'heavy',
+    });
+    for (let i = 0; i < 120; i++)
+        controller.tick(250);
+    const profile = renderer.profiles.get('win1');
+    const totalWater = () => {
+        let sum = 0;
+        for (let i = 0; i < profile.columnCount; i++)
+            sum += profile.waterHeightAt(profile.columnX(i));
+        return sum;
+    };
+    const before = totalWater();
+    ok(before > 0, `water sheen exists before motion, got ${before}`);
+    const particlesBefore = renderer.particleCount;
+    controller.applyWindowMotion('win1', { vx: 1500, vy: 0, speed: 2000 });
+    controller.tick(33);
+    const after = totalWater();
+    ok(after < before, `water shed by fast motion (${before} -> ${after})`);
+    ok(renderer.particleCount > particlesBefore, 'shed water became loose droplets');
+});
