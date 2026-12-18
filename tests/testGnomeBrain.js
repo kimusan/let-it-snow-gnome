@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { Gnome, ACTIONS } from '../src/creatures/gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS } from '../src/creatures/gnomeBrain.js';
 
 // Deterministic sequential random for tests.
 function seqRandom(...values) {
@@ -65,4 +65,58 @@ test('gnome walks off the far side and reports done', () => {
     for (let i = 0; i < 200 && !g.step(16, { active: true,
         snowing: false, masterEnabled: true, creaturesEnabled: true }).done; i++);
     ok(g._state === 'gone');
+});
+
+test('director sends no one before 60s idle and when master off', () => {
+    const d = new GnomeDirector({ random: seqRandom(0) });
+    let r = d.update(1000, { idleMs: 30000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 0);
+    r = d.update(1000, { idleMs: 90000, active: false,
+        masterEnabled: false, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 0);
+});
+
+test('director sends one at 60s idle, more at +45s steps, max 3', () => {
+    const d = new GnomeDirector({ random: seqRandom(0, 1, 2) });
+    let r = d.update(1000, { idleMs: 60000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 1);
+    const pop = [];
+    r = d.update(1000, { idleMs: 90000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: pop });
+    equal(r.arrivals.length, 1);
+    pop.push({});
+    r = d.update(1000, { idleMs: 135000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: pop });
+    equal(r.arrivals.length, 1);
+    pop.push({});
+    r = d.update(1000, { idleMs: 180000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: pop });
+    equal(r.arrivals.length, 0); // max 3
+});
+
+test('activity resets the arrival clock', () => {
+    const d = new GnomeDirector({ random: seqRandom(0) });
+    d.update(1000, { idleMs: 50000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    d.update(1000, { idleMs: 55000, active: true,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    let r = d.update(1000, { idleMs: 20000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 0); // idle restarted, not cumulative
+    r = d.update(1000, { idleMs: 61000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 1);
+});
+
+test('departures list gnomes that finished', () => {
+    const d = new GnomeDirector({ random: seqRandom(0) });
+    const gone = { _state: 'gone' };
+    const present = { _state: 'leaving' };
+    const r = d.update(16, { idleMs: 0, active: false,
+        masterEnabled: true, creaturesEnabled: true,
+        population: [gone, present] });
+    ok(r.departures.includes(gone));
+    equal(r.departures.length, 1);
 });

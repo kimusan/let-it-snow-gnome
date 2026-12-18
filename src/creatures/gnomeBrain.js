@@ -139,3 +139,55 @@ export class Gnome {
         return out;
     }
 }
+
+// Population cadence (spec): first arrival after 60s idle, each
+// further gnome 45s later, at most 3 concurrent (one per
+// personality). User activity resets the phase; a departed gnome
+// frees its slot so long idle stretches see a slow trickle of
+// visits, matching the design's "the director may send a fresh
+// one later".
+const FIRST_ARRIVAL_MS = 60000;
+const ARRIVAL_STEP_MS = 45000;
+const MAX_CONCURRENT = 3;
+const PERSONALITIES = [0, 1, 2];
+
+export class GnomeDirector {
+    constructor({ random }) {
+        this._random = random;
+        this._sent = 0; // arrivals sent in the current idle phase
+        this._out = { arrivals: [], departures: [] };
+    }
+
+    update(dtMs, world) {
+        const out = this._out;
+        out.arrivals.length = 0;
+        out.departures.length = 0;
+
+        for (const g of world.population) {
+            if (g._state === 'gone') {
+                out.departures.push(g);
+                // The slot frees up for a future arrival.
+                this._sent = Math.max(0, this._sent - 1);
+            }
+        }
+
+        if (world.active)
+            this._sent = 0;
+
+        if (world.masterEnabled && world.creaturesEnabled && !world.active) {
+            const threshold = FIRST_ARRIVAL_MS +
+                world.population.length * ARRIVAL_STEP_MS;
+            if (world.idleMs >= threshold && this._sent < MAX_CONCURRENT) {
+                const present = new Set(
+                    world.population.map(g => g.personality));
+                const free = PERSONALITIES.filter(p => !present.has(p));
+                if (free.length > 0) {
+                    out.arrivals.push(
+                        free[Math.floor(this._random.next() * free.length)]);
+                    this._sent++;
+                }
+            }
+        }
+        return out;
+    }
+}
