@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { Gnome, GnomeDirector, ACTIONS, makePeakTracker } from '../src/creatures/gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, makePeakTracker, pickLanding } from '../src/creatures/gnomeBrain.js';
 import { DepthProfile } from '../src/weather/accumulation.js';
 
 // Deterministic sequential random for tests.
@@ -545,4 +545,96 @@ test('leaving a window steps off the nearer edge and falls', () => {
     }
     ok(reachedFalling, `never fell (state=${g._state}, x=${g._x})`);
     equal(g._x, 500); // stepped off the window edge itself
+});
+
+test('pickLanding is snow-biased and tolerates empty lists', () => {
+    const cands = [
+        { id: 'a', weight: 1 },   // dry window
+        { id: 'b', weight: 41 },  // snowy panel
+        { id: 'c', weight: 1 },   // dry window
+    ];
+    // random 0.0..1.0 walks the cumulative weights (total 43):
+    // 0.0-1/43 -> a, up to 42/43 -> b, rest -> c.
+    equal(pickLanding(cands, seqRandom(0.5)).id, 'b');
+    equal(pickLanding(cands, seqRandom(0.01)).id, 'a');
+    equal(pickLanding(cands, seqRandom(0.999)).id, 'c');
+    // Dry day: uniform weights, everything landable.
+    const dry = [{ id: 'x', weight: 1 }, { id: 'y', weight: 1 }];
+    equal(pickLanding(dry, seqRandom(0.9)).id, 'y');
+    equal(pickLanding([], seqRandom(0.5)), null);
+});
+
+test('abort force-gones a gnome for the director to cull', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    g.detached();
+    g.abort(); // nothing below: the glue gives up on the fall
+    equal(g._state, 'gone');
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(s.done);
+    ok(!s.visible);
+});
+
+test('setGround can re-anchor at a new surface-local x', () => {
+    // Falling gnome lands on a surface whose origin differs from
+    // the old one: the glue maps his global x into the new
+    // surface-local space.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 800, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    g.detached();
+    g.setGround(bareGround(400), 900, 250); // global x 1050 -> local 250
+    equal(g._x, 250);
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(s.landed);
+    ok(s.x >= 0 && s.x <= 400, `clamped onto the new surface (x=${s.x})`);
+});
+
+test('a moving landing target does not teleport a parachuting gnome down', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 200,
+        ground: bareGround(1000), speedPxPerSec: 60 });
+    // Two ticks down from the top (140px/s): ~35px.
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    // The window slid down while he was in the air.
+    g.setGround(bareGround(1000), 500);
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    equal(g._state, 'parachuting', 'still descending');
+    ok(!s.landed);
+    ok(s.airborneY < 500, `descends toward the new edge (${s.airborneY})`);
+    // He reaches the moved edge and lands there, not before.
+    let landed = null;
+    for (let i = 0; i < 60 && landed === null; i++) {
+        const t = g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        if (t.landed)
+            landed = t;
+    }
+    ok(landed !== null);
+    equal(g._state, 'entering');
+    ok(landed.y <= 500 && landed.y >= 480, `feet on the moved edge (${landed.y})`);
+});
+
+test('detaching an airborne gnome drops him from where he is', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 560,
+        ground: bareGround(1000), speedPxPerSec: 60 });
+    // One tick down: ~17px.
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    // The target window closed mid-descent: he must fall from his
+    // current position, not teleport to the vanished landing spot.
+    g.detached();
+    equal(g._state, 'falling');
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(s.airborneY > 17 && s.airborneY < 60,
+        `continues the descent (${s.airborneY})`);
 });

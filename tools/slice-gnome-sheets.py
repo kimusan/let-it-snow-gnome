@@ -2,10 +2,14 @@
 """Measure content bounds of every frame in the gnome sprite sheets.
 
 Build-time tool: writes gnomes/gnomeN.json beside each sheet with
-per-frame alpha content bounds (the 4x4 grid is a loose layout;
-1254 is not divisible by 4, so frames are cut by measured content,
-not grid arithmetic). The JSONs are committed; the extension never
-runs Python.
+per-frame alpha content bounds (the grids are a loose layout; sheet
+widths are not divisible by the column count, so frames are cut by
+measured content, not grid arithmetic). The JSONs are committed;
+the extension never runs Python.
+
+Two sheet families: gnomeN.png is a 4x4 grid (rows = actions walk,
+shovel, umbrella, sleep), gnomeN-2.png is a 4x2 grid (row 0 the
+parachute cycle, row 1 the hang-on intensity sequence).
 """
 
 import json
@@ -14,8 +18,15 @@ from pathlib import Path
 
 from PIL import Image
 
-SHEETS = ["gnome1", "gnome2", "gnome3"]
-COLS = ROWS = 4
+# (name, cols, rows)
+SHEETS = [
+    ("gnome1", 4, 4),
+    ("gnome2", 4, 4),
+    ("gnome3", 4, 4),
+    ("gnome1-2", 4, 2),
+    ("gnome2-2", 4, 2),
+    ("gnome3-2", 4, 2),
+]
 ALPHA_THRESHOLD = 32
 
 
@@ -43,25 +54,25 @@ def content_bounds(img, x0, y0, x1, y1):
 
 def main():
     root = Path(__file__).resolve().parent.parent / "gnomes"
-    for name in SHEETS:
+    for name, cols, rows in SHEETS:
         img = Image.open(root / f"{name}.png").convert("RGBA")
         w, h = img.size
         frames = []
-        for row in range(ROWS):
-            for col in range(COLS):
-                # Quadrant scan range: integer pixel boundaries,
-                # last quadrant absorbs the fractional remainder.
-                x0 = round(col * w / COLS)
-                x1 = round((col + 1) * w / COLS)
-                y0 = round(row * h / ROWS)
-                y1 = round((row + 1) * h / ROWS)
+        for row in range(rows):
+            for col in range(cols):
+                # Cell scan range: integer pixel boundaries, the
+                # last cell absorbs the fractional remainder.
+                x0 = round(col * w / cols)
+                x1 = round((col + 1) * w / cols)
+                y0 = round(row * h / rows)
+                y1 = round((row + 1) * h / rows)
                 b = content_bounds(img, x0, y0, x1, y1)
                 if b is None:
-                    sys.exit(f"{name}: empty quadrant row={row} col={col}")
+                    sys.exit(f"{name}: empty cell row={row} col={col}")
                 x, y, fw, fh = b
                 frames.append({"row": row, "col": col,
                                "x": x, "y": y, "w": fw, "h": fh})
-        out = {"sheet": f"{name}.png", "cell": {"cols": COLS, "rows": ROWS},
+        out = {"sheet": f"{name}.png", "cell": {"cols": cols, "rows": rows},
                "frames": frames}
         (root / f"{name}.json").write_text(json.dumps(out, indent=2) + "\n")
         sizes = [f["w"] for f in frames]

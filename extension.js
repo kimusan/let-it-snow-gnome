@@ -75,6 +75,10 @@ export default class LetItSnowExtension extends Extension {
             monitor: Main.layoutManager.primaryIndex,
             dir: this.path,
             snapshot: this._surfaceSnapshot,
+            // Shovel tosses enter the weather's particle system as
+            // real flakes and land as real snow.
+            spawnFlake: (x, y, vx, vy) =>
+                this._controller.spawnEventFlake(x, y, vx, vy),
             shellProxy: {
                 idleMonitor: this._idleMonitor,
                 overview: Main.overview,

@@ -60,6 +60,28 @@ function pickLoops(action, random) {
     return 1 + Math.floor(random.next() * 3);
 }
 
+/**
+ * Snow-biased landing choice over injected candidates
+ * ({id, weight}): weight 1 is the dry-day floor, so a snowless
+ * desktop still spreads arrivals uniformly. Pure: the glue
+ * builds candidates from the surface snapshot, tests pin the
+ * weighting.
+ */
+export function pickLanding(candidates, random) {
+    let total = 0;
+    for (const c of candidates)
+        total += c.weight;
+    if (total <= 0)
+        return null;
+    let r = random.next() * total;
+    for (const c of candidates) {
+        r -= c.weight;
+        if (r < 0)
+            return c;
+    }
+    return candidates[candidates.length - 1];
+}
+
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
         ground, landingY = 0, speedPxPerSec,
@@ -120,25 +142,33 @@ export class Gnome {
     }
 
     /** Glue re-anchors the gnome when its surface moves or a
-     * landing resolves to a new surface. While airborne, this IS
-     * the touchdown: the next step reports landed and resumes. */
-    setGround(ground, landingY) {
+     * landing resolves to a new surface. While falling, this IS
+     * the touchdown: the next step reports landed and resumes.
+     * The optional x is the new surface-local position, for
+     * landings on a surface with a different origin. */
+    setGround(ground, landingY, x) {
         this._ground = ground;
         this._landingY = landingY;
+        if (x !== undefined)
+            this._x = x;
         this._spot = Math.min(Math.max(this._spot, MARGIN),
             Math.max(MARGIN, ground.width - MARGIN));
         this._x = Math.min(Math.max(this._x, 0), ground.width);
-        if (this._state === 'parachuting' || this._state === 'falling') {
+        // Feet snap with the surface: for a fall this is the
+        // touchdown position, and for a grounded gnome whose
+        // surface moved (window dragged) the feet must move with
+        // it - the smoothing clamp is for walking over ridges on
+        // static ground and would leave him floating behind a
+        // fast drag. The glue only calls this when something
+        // actually changed.
+        this._feetY = landingY - ground.heightAt(this._x);
+        if (this._state === 'falling') {
+            // A mid-visit fall has no brain-known target: anchoring
+            // the surface below IS the touchdown. An arrival
+            // descent keeps descending to the (possibly moved)
+            // landingY instead - no teleport.
             this._pendingLanding = true;
             this._airY = landingY;
-            this._feetY = landingY - ground.heightAt(this._x);
-        } else {
-            // The surface itself moved (window dragged): the feet
-            // snap with it. The smoothing clamp is for walking over
-            // ridges on a static surface, not for the ground
-            // moving underneath - a clamp here would leave him
-            // floating behind a fast drag.
-            this._feetY = landingY - ground.heightAt(this._x);
         }
     }
 
@@ -147,10 +177,21 @@ export class Gnome {
     detached() {
         if (this._state === 'gone')
             return;
+        // An airborne gnome (arrival whose target vanished
+        // mid-descent) keeps his current descent position; a
+        // grounded one drops from where his feet are.
+        if (this._state !== 'parachuting' && this._state !== 'falling')
+            this._airY = this._feetY;
         this._state = 'falling';
-        this._airY = this._feetY;
         this._hanging = false;
         this._shakeAcc = 0;
+    }
+
+    /** The glue gives up on a fall (nothing below, dead cache):
+     * gone immediately, the director culls next update. */
+    abort() {
+        this._state = 'gone';
+        this._hidden = true;
     }
 
     _groundHasSnow() {

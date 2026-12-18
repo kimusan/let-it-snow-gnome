@@ -195,6 +195,19 @@ export class WeatherController {
     }
 
     /**
+     * A loose event flake entering the particle system from outside
+     * the weather loop (a gnome tossing a shovel-load over his
+     * shoulder). Force-spawned like other event flakes so it never
+     * vanishes with a full budget; it lands as real snow.
+     */
+    spawnEventFlake(x, y, vx, vy) {
+        if (this.failed)
+            return;
+        this._particles.spawn(ParticleType.SNOW, x, y, vx, vy,
+            { force: true });
+    }
+
+    /**
      * Shake-off: a window moving faster than the shake threshold sheds a
      * proportional fraction of its pile as flakes carrying the window's
      * velocity, and flings the water sheen off as loose droplets. No-op
