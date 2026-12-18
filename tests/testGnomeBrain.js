@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { Gnome, GnomeDirector, ACTIONS } from '../src/creatures/gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, makePeakTracker } from '../src/creatures/gnomeBrain.js';
 import { DepthProfile } from '../src/weather/accumulation.js';
 
 // Deterministic sequential random for tests.
@@ -354,4 +354,19 @@ test('step output stays valid on a ground through an interrupted visit', () => {
     }
     ok(done);
     ok(!bad);
+});
+
+test('peak tracker holds velocity spikes between consumptions', () => {
+    const t = makePeakTracker();
+    // Three weather ticks between gnome ticks; the spike in the
+    // middle must survive to the gnome tick's read.
+    t.observe('w1', 0);
+    t.observe('w1', 900);
+    t.observe('w1', 0);
+    equal(t.peakOf('w1'), 900);
+    t.observe('w2', 300);
+    equal(t.peakOf('w1'), 900); // w2's observe does not disturb w1
+    t.consumed();
+    equal(t.peakOf('w1'), 0);
+    equal(t.peakOf('w2'), 0);
 });

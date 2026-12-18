@@ -188,6 +188,12 @@ export class WeatherController {
         this._profiles.delete(id);
     }
 
+    /** The DepthProfile of a live surface, or null (gnome layer). */
+    profileFor(id) {
+        const entry = this._profiles.get(id);
+        return entry ? entry.profile : null;
+    }
+
     /**
      * Shake-off: a window moving faster than the shake threshold sheds a
      * proportional fraction of its pile as flakes carrying the window's

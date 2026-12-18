@@ -57,12 +57,13 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
 }
 
 export class GnomeLayer {
-    constructor({ stage, monitor, worldProvider, shellProxy, dir }) {
+    constructor({ stage, monitor, worldProvider, shellProxy, dir, snapshot }) {
         this._stage = stage;
         this._monitor = monitor; // primary monitor index
         this._worldProvider = worldProvider;
         this._shell = shellProxy; // { idleMonitor, overview, layoutManager }
         this._dir = dir; // extension dir containing gnomes/
+        this._snapshot = snapshot; // surface/velocity cache (may be null in tests)
         this._random = _MathRandom;
         this._director = new GnomeDirector({ random: this._random });
         this._gnomes = []; // { brain, actor }
@@ -237,6 +238,9 @@ export class GnomeLayer {
             this._journalCostUs = 0;
             this._journalTicks = 0;
         }
+        // Peaks were read this tick; the next gnome tick starts a
+        // fresh peak window.
+        this._snapshot?.consumed();
     }
 
     _cullAll() {

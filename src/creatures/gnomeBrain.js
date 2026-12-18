@@ -301,6 +301,31 @@ const ARRIVAL_STEP_MS = 45000;
 const MAX_CONCURRENT = 3;
 const PERSONALITIES = [0, 1, 2];
 
+/**
+ * Peak-hold velocity combiner: the weather tick observes window
+ * speeds every 33ms; the gnome tick reads at 8fps and would
+ * otherwise alias short shake spikes away. Peaks accumulate
+ * until the gnome tick consumes them.
+ */
+export function makePeakTracker() {
+    const peaks = new Map();
+    return {
+        observe(id, speed) {
+            if (!(speed > 0))
+                return;
+            const prev = peaks.get(id);
+            if (prev === undefined || speed > prev)
+                peaks.set(id, speed);
+        },
+        peakOf(id) {
+            return peaks.get(id) ?? 0;
+        },
+        consumed() {
+            peaks.clear();
+        },
+    };
+}
+
 export class GnomeDirector {
     constructor({ random }) {
         this._random = random;
