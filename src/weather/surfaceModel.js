@@ -115,6 +115,22 @@ export function pausedMonitors(rects, mode, monitorCount) {
 }
 
 /**
+ * One full-bleed spawn rect per monitor. The monitor list comes from
+ * Main.layoutManager at enable time and again on every hotplug
+ * (monitors-changed); indices are positions in that list, matching
+ * the pause logic in pausedMonitors.
+ */
+export function spawnRectsForMonitors(monitors) {
+    return monitors.map((m, i) => ({
+        x: m.x,
+        y: m.y,
+        w: m.width,
+        h: m.height,
+        monitor: i,
+    }));
+}
+
+/**
  * Keeps the current surface set and diffs it against new input so the
  * controller can create/destroy per-surface profiles without touching
  * unchanged ones.

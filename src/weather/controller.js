@@ -117,6 +117,16 @@ export class WeatherController {
     }
 
     /**
+     * Replace the spawn rects (monitor hotplug: the new monitor set
+     * may have different geometry and count). Accumulators reset so
+     * no half-spawned backlog from the old rects leaks into the new.
+     */
+    setSpawnRects(rects) {
+        this._spawnRects = rects.map(r => ({ ...r }));
+        this._spawnAcc = new Array(this._spawnRects.length).fill(0);
+    }
+
+    /**
      * While the overview is visible windows shrink to thumbnails; pile
      * profiles must keep their geometry so piles survive the round-trip
      * without being resampled down and back up.

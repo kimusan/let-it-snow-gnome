@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { buildSurfaces, SurfaceRegistry, pausedMonitors, isDesktopLayer, isEligibleWindow } from '../src/weather/surfaceModel.js';
+import { buildSurfaces, SurfaceRegistry, pausedMonitors, isDesktopLayer, isEligibleWindow, spawnRectsForMonitors } from '../src/weather/surfaceModel.js';
 
 test('isEligibleWindow accepts normal and non-transient modal windows', () => {
     // Meta.WindowType numbers (pure module, no gi import): NORMAL=0,
@@ -154,4 +154,19 @@ test('pausedMonitors covers global and never modes', () => {
     const perMonitor = pausedMonitors(rects, 'per-monitor', 2);
     equal(perMonitor[0], true, 'per-monitor pauses monitor 0');
     equal(perMonitor[1], false, 'per-monitor leaves monitor 1 running');
+});
+
+test('spawnRectsForMonitors maps each monitor to a full-bleed rect', () => {
+    const rects = spawnRectsForMonitors([
+        { x: 0, y: 0, width: 1920, height: 1080 },
+        { x: 1920, y: 0, width: 1280, height: 1024 },
+    ]);
+    equal(rects.length, 2, 'one rect per monitor');
+    equal(rects[0].monitor, 0, 'first rect is monitor 0');
+    equal(rects[1].monitor, 1, 'second rect is monitor 1');
+    equal(rects[1].x, 1920, 'x follows the monitor');
+    equal(rects[1].w, 1280, 'w follows the monitor');
+    equal(rects[1].h, 1024, 'h follows the monitor');
+    equal(rects[0].y, 0, 'y follows the monitor');
+    equal(spawnRectsForMonitors([]).length, 0, 'no monitors, no rects');
 });

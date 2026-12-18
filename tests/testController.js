@@ -348,3 +348,28 @@ test('fast window motion sheds the water sheen', () => {
     ok(after < before, `water shed by fast motion (${before} -> ${after})`);
     ok(renderer.particleCount > particlesBefore, 'shed water became loose droplets');
 });
+
+test('setSpawnRects swaps the spawn geometry mid-run', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    // Phase A: the original rect (monitor 0) feeds the window.
+    for (let i = 0; i < 40; i++)
+        controller.tick(250);
+    const pileA = renderer.profiles.get('win1').totalSnow();
+    ok(pileA > 0, `snow fell from the original rect, got ${pileA}`);
+    // Phase B: hotplug - the rect list now lives on monitor 1, and
+    // that monitor is paused. Nothing may spawn anymore: the old
+    // monitor-0 rect must be gone, not merely supplemented. Flakes
+    // already in flight when the hotplug hits still land (their snow
+    // is real), so drain that backlog first, then require a freeze.
+    controller.setSpawnRects([{ x: 0, y: 0, w: 700, h: 1080, monitor: 1 }]);
+    controller.setPaused(1, true);
+    for (let i = 0; i < 80; i++)
+        controller.tick(250);
+    equal(renderer.particleCount, 0, 'no particles left: nothing spawned from the stale rect');
+    const pileB = renderer.profiles.get('win1').totalSnow();
+    for (let i = 0; i < 20; i++)
+        controller.tick(250);
+    ok(Math.abs(renderer.profiles.get('win1').totalSnow() - pileB) < 1e-6,
+        `pile frozen with the new monitor paused (${pileB} -> ${renderer.profiles.get('win1').totalSnow()})`);
+});

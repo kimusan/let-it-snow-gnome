@@ -3,7 +3,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { Stage } from './src/stage.js';
 import { getSettings, snapshot } from './src/settings.js';
-import { buildSurfaces, pausedMonitors } from './src/weather/surfaceModel.js';
+import { buildSurfaces, pausedMonitors, spawnRectsForMonitors } from './src/weather/surfaceModel.js';
 import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
@@ -20,13 +20,7 @@ export default class LetItSnowExtension extends Extension {
         this._settings = getSettings();
 
         const monitors = Main.layoutManager.monitors;
-        const spawnRects = monitors.map((m, i) => ({
-            x: m.x,
-            y: m.y,
-            w: m.width,
-            h: m.height,
-            monitor: i,
-        }));
+        const spawnRects = spawnRectsForMonitors(monitors);
         const initialSnapshot = snapshot(this._settings);
         this._controller = new WeatherController({
             renderer: this._renderer,
@@ -59,6 +53,21 @@ export default class LetItSnowExtension extends Extension {
                 ...snapshot(settings),
                 budget: this._appliedBudget,
             });
+        });
+
+        // Monitor hotplug: a plugged-in monitor gets no overlay and an
+        // unplugged one keeps a phantom spawn rect unless we rebuild.
+        // The renderer clears first (its actors are children of the
+        // stage actors, so they must die while still parented to avoid
+        // a destroy-storm of warnings); piles live in the controller
+        // and re-render onto the new stage.
+        this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
+            if (!this._controller)
+                return;
+            console.log(`[let-it-snow] monitors changed: ${Main.layoutManager.monitors.length} monitor(s); rebuilding stage`);
+            this._renderer?.clear();
+            this._stage.enable(); // disable() + rebuild for the new set
+            this._controller.setSpawnRects(spawnRectsForMonitors(Main.layoutManager.monitors));
         });
 
         // Watchdog: measure each tick's cost, feed the budget controller,
@@ -189,6 +198,10 @@ export default class LetItSnowExtension extends Extension {
         if (this._settingsChangedId) {
             this._settings.disconnect(this._settingsChangedId);
             this._settingsChangedId = 0;
+        }
+        if (this._monitorsChangedId) {
+            Main.layoutManager.disconnect(this._monitorsChangedId);
+            this._monitorsChangedId = 0;
         }
         this._safeTicker = null;
         this._budgetController = null;
