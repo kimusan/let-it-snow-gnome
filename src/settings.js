@@ -27,5 +27,6 @@ export function snapshot(settings) {
         shakeoff: settings.get_boolean('shakeoff-enabled'),
         fullscreenPause: settings.get_string('fullscreen-pause'),
         budget: settings.get_int('watchdog-budget'),
+        weatherSource: settings.get_string('weather-source'),
     };
 }

@@ -18,6 +18,14 @@
     <value nick="global" value="1"/>
     <value nick="never" value="2"/>
   </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.weather-source">
+    <value nick="manual" value="0"/>
+    <value nick="live" value="1"/>
+  </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.location-mode">
+    <value nick="auto" value="0"/>
+    <value nick="manual" value="1"/>
+  </enum>
   <schema id="org.gnome.shell.extensions.let-it-snow" path="/org/gnome/shell/extensions/let-it-snow/">
     <key name="weather-enabled" type="b">
       <default>true</default>
@@ -81,6 +89,46 @@
       <range min="50" max="2000"/>
       <summary>Particle budget</summary>
       <description>Maximum particles; the watchdog tunes this automatically based on frame cost.</description>
+    </key>
+    <key name="weather-source" enum="org.gnome.shell.extensions.let-it-snow.weather-source">
+      <default>'manual'</default>
+      <summary>Weather source</summary>
+      <description>Manual settings or live conditions from a weather service.</description>
+    </key>
+    <key name="location-mode" enum="org.gnome.shell.extensions.let-it-snow.location-mode">
+      <default>'auto'</default>
+      <summary>Location mode</summary>
+      <description>Automatic geolocation (GeoClue) or a manually searched city.</description>
+    </key>
+    <key name="location-query" type="s">
+      <default>''</default>
+      <summary>Location search query</summary>
+      <description>Last city search text typed in preferences.</description>
+    </key>
+    <key name="location-name" type="s">
+      <default>''</default>
+      <summary>Location name</summary>
+      <description>Display name of the resolved location (city, country).</description>
+    </key>
+    <key name="location-lat" type="d">
+      <default>0</default>
+      <summary>Location latitude</summary>
+      <description>Resolved location latitude in degrees; 0 means unset.</description>
+    </key>
+    <key name="location-lon" type="d">
+      <default>0</default>
+      <summary>Location longitude</summary>
+      <description>Resolved location longitude in degrees; 0 means unset.</description>
+    </key>
+    <key name="live-status" type="s">
+      <default>''</default>
+      <summary>Live weather status</summary>
+      <description>Human-readable status of live weather, written by the extension and displayed by preferences.</description>
+    </key>
+    <key name="live-last-success" type="x">
+      <default>0</default>
+      <summary>Live weather last success</summary>
+      <description>Unix time of the last successful live weather poll; 0 means never.</description>
     </key>
   </schema>
 </schemalist>
