@@ -373,3 +373,33 @@ test('setSpawnRects swaps the spawn geometry mid-run', () => {
     ok(Math.abs(renderer.profiles.get('win1').totalSnow() - pileB) < 1e-6,
         `pile frozen with the new monitor paused (${pileB} -> ${renderer.profiles.get('win1').totalSnow()})`);
 });
+
+test('an event flake deposits exactly its mass (gnome toss ledger)', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    // No natural snowfall interference: keep weather off and drop a
+    // single event flake above the window with a fractional mass.
+    controller.spawnEventFlake(150, 100, 0, 10, 0.4);
+    let landed = false;
+    for (let i = 0; i < 600 && !landed; i++) {
+        controller.tick(16);
+        landed = renderer.profiles.get('win1').totalSnow() > 0;
+    }
+    ok(landed, 'the event flake landed');
+    equal(renderer.profiles.get('win1').totalSnow(), 0.4,
+        'the window pile gained exactly the tossed mass');
+});
+
+test('an event flake without mass deposits the default per-flake amount', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    controller.spawnEventFlake(150, 100, 0, 10);
+    let landed = false;
+    for (let i = 0; i < 600 && !landed; i++) {
+        controller.tick(16);
+        landed = renderer.profiles.get('win1').totalSnow() > 0;
+    }
+    ok(landed, 'the event flake landed');
+    equal(renderer.profiles.get('win1').totalSnow(), 1.0,
+        'default flakes deposit SNOW_PER_FLAKE');
+});

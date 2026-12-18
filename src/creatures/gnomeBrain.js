@@ -154,6 +154,11 @@ export class Gnome {
         this._spot = Math.min(Math.max(this._spot, MARGIN),
             Math.max(MARGIN, ground.width - MARGIN));
         this._x = Math.min(Math.max(this._x, 0), ground.width);
+        // A step-off target beyond a shrunken edge would walk him
+        // off into thin air past the new edge (review M7).
+        if (this._stepOffTarget !== null)
+            this._stepOffTarget = Math.min(Math.max(this._stepOffTarget, 0),
+                ground.width);
         // Feet snap with the surface: for a fall this is the
         // touchdown position, and for a grounded gnome whose
         // surface moved (window dragged) the feet must move with
@@ -184,6 +189,7 @@ export class Gnome {
             this._airY = this._feetY;
         this._state = 'falling';
         this.fallFromY = this._airY;
+        this._airTime = 0; // fresh sway phase, like dislodge/stepOff (M8)
         this._hanging = false;
         this._shakeAcc = 0;
     }
@@ -482,7 +488,10 @@ export class Gnome {
             // Never emit a null action: a gnome turned around during
             // entering reaches gone without ever acting, and the glue
             // indexes its texture table with this value (review C1).
-            out.action = this._state === 'acting' && this._action !== null
+            // A digger strolling to a new spot walks, too - gliding
+            // in the shovelling pose reads wrong (v1.3 review M9).
+            out.action = this._state === 'acting' && this._action !== null &&
+                this._relocateTo === null
                 ? this._action : ACTIONS.indexOf('walk');
             out.frame = this._frame;
         }

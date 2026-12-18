@@ -688,3 +688,61 @@ test('the cast spans six personalities', () => {
     equal(r.arrivals.length, 1);
     equal(r.arrivals[0], 5); // the girl is a legal arrival
 });
+
+test('relocating diggers stroll instead of gliding in the shovel pose', () => {
+    let dugOnce = false;
+    const ground = {
+        kind: 'panel', width: 1000,
+        heightAt: x => {
+            if (!dugOnce && x >= 488 && x <= 512)
+                return 20;
+            if (x >= 640 && x <= 660)
+                return 5;
+            return 0;
+        },
+        dig: (x0, x1, max) => { dugOnce = true; return max; },
+        addSnow: () => {},
+        totalSnow: () => 25,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.99),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 30 && g._action !== ACTIONS.indexOf('shovel'); i++)
+        g.step(125, { active: false, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+    ok(g._action === ACTIONS.indexOf('shovel'));
+    // Ground clears: he picks a relocation walk; while walking he
+    // must show the walk pose, not the shovel pose.
+    let sawWalkingRelocate = false;
+    for (let i = 0; i < 100 && !sawWalkingRelocate; i++) {
+        const s = g.step(125, { active: false, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+        if (g._relocateTo !== null &&
+            s.action === ACTIONS.indexOf('walk'))
+            sawWalkingRelocate = true;
+    }
+    ok(sawWalkingRelocate, 'relocation walk rendered as walking');
+});
+
+test('a resize during stepOff re-clamps the edge target', () => {
+    const winGround = {
+        kind: 'window', width: 500,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 400, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    let stepping = false;
+    for (let i = 0; i < 40 && !stepping; i++) {
+        g.step(125, { active: true, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        stepping = g._state === 'stepOff';
+    }
+    ok(stepping, 'reached stepOff');
+    equal(g._stepOffTarget, 500);
+    // The window shrinks under him mid-exit.
+    g.setGround({ kind: 'window', width: 300, heightAt: () => 0,
+        dig: () => 0, addSnow: () => {}, totalSnow: () => 0 }, 100);
+    ok(g._stepOffTarget <= 300, `target re-clamped (${g._stepOffTarget})`);
+});

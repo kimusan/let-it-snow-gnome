@@ -107,9 +107,17 @@ export class GnomeLayer {
         this._dockTopUs = 0;
     }
 
+    /** Monitor hotplug can move the primary index (review M6). */
+    setMonitor(index) {
+        this._monitor = index;
+    }
+
     enable() {
         this.disable();
         this._textures = this._loadTextures();
+        // Any personality loadable at all? (Per-personality
+        // degradation: partial loads keep the feature alive.)
+        this._texOk = this._textures.some(t => t !== null);
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -144,13 +152,18 @@ export class GnomeLayer {
     }
 
     _loadTextures() {
-        let textures = null;
-        try {
-            textures = [];
-            for (let p = 0; p < PERSONALITY_SCALE.length; p++)
+        // Per-personality degradation (review M1): one corrupt
+        // sheet must not kill the whole feature - the director's
+        // arrivals for that personality are dropped instead.
+        const textures = [];
+        for (let p = 0; p < PERSONALITY_SCALE.length; p++) {
+            try {
                 textures.push(this._loadPersonality(this._dir, p));
-        } catch (e) {
-            console.warn(`[let-it-snow] gnomes: texture load failed: ${e.message}`);
+            } catch (e) {
+                console.warn(`[let-it-snow] gnomes: gnome${p + 1} ` +
+                    `texture load failed: ${e.message}`);
+                textures.push(null);
+            }
         }
         return textures;
     }
@@ -182,8 +195,8 @@ export class GnomeLayer {
             const frames = [];
             for (let f = 0; f < 4; f++) {
                 const fr = src.cfg.frames[row * 4 + f];
-                // Downscale at load: 72 full-res textures would
-                // cost ~28MB GPU.
+                // Downscale at load: 144 full-res textures (six
+                // personalities) would cost ~56MB GPU.
                 const refH = a < 4 ? fr.h : walkRefH;
                 frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
                     Math.min(1, feetH / refH)));
@@ -220,8 +233,8 @@ export class GnomeLayer {
     _tick(dtMs) {
         const shell = this._shell;
         const start = GLib.get_monotonic_time();
-        if (!this._textures)
-            return; // load failed; enable() logged it
+        if (!this._texOk)
+            return; // no personality loaded; enable() logged it
 
         const idleMs = shell.idleMonitor.get_idletime();
         const overview = shell.overview.visible;
@@ -231,17 +244,25 @@ export class GnomeLayer {
             // Gone for good: destroy everything now (the brains
             // would go gone next step anyway).
             this._cullAll();
+            this._snapshot?.consumed(); // no stale peaks (review M4)
             return;
         }
-        if (overview) {
+        const snapshot = this._snapshot;
+        const staleOverview = snapshot !== null && snapshot.alive === true &&
+            snapshot.overviewVisible === true;
+        if (overview || staleOverview) {
             // Hidden but not gone: resume where they left off when
-            // the overview closes.
+            // the overview closes. The stale-snapshot arm covers
+            // the first tick(s) after close: the weather tick
+            // sampled THUMBNAIL geometry while the overview was
+            // open, and until it republishes real rects the gnome
+            // layer must not re-anchor anyone to them (review I2).
             for (const g of this._gnomes)
                 g.actor.hide();
+            this._snapshot?.consumed();
             return;
         }
 
-        const snapshot = this._snapshot;
         const alive = snapshot !== null && snapshot.alive === true;
         const m = shell.layoutManager
             ? shell.layoutManager.monitors[this._monitor] : null;
@@ -398,6 +419,10 @@ export class GnomeLayer {
         const stageActor = this._stage.monitorActors.get(this._monitor);
         if (!stageActor)
             return;
+        // A personality whose sheets failed to load has no
+        // textures: its arrivals are dropped (review M1).
+        if (!this._textures[personality])
+            return;
         // Snow-biased choice over the landable surfaces (pure
         // pickLanding; weight = pile mass with a dry-day floor).
         const cands = [];
@@ -502,6 +527,20 @@ export class GnomeLayer {
         g.ground.width = profile.width;
         g.ground.kind = s.kind;
         g.originX = s.x - monX;
+        // Occluded top edge under his feet: another window slid
+        // over the strip he stands on. The pile is plowed away; a
+        // gnome left anchored there is drawn standing on the
+        // covering window's face - same treatment as the surface
+        // vanishing (review I3).
+        const localX = g.brain._x;
+        if (s.covered) {
+            for (const [lo, hi] of s.covered) {
+                if (localX >= lo && localX <= hi) {
+                    brain.detached();
+                    return;
+                }
+            }
+        }
         const landingY = s.y - monY;
         if (landingY !== g.landingY || s.w !== g.lastW) {
             g.landingY = landingY;
@@ -564,7 +603,12 @@ export class GnomeLayer {
         }
         const dockLine = this._dockLine(snapshot);
         const panelTop = dockLine === null ? Infinity : dockLine - monY;
-        if (best && bestTop < panelTop) {
+        // Ties go to the real surface (the dock's top edge IS the
+        // panel line's y): a fall onto the dock's x-range lands on
+        // the snowy, diggable dock surface, not the bare line
+        // (review M3; fellFromId already prevents re-catching the
+        // surface the fall started from).
+        if (best && bestTop <= panelTop) {
             const topLocal = best.y - monY;
             if (state.airborneY >= topLocal) {
                 const profile = snapshot.profileFor(best.id);
@@ -607,18 +651,21 @@ export class GnomeLayer {
         }
     }
 
-    /** Shovel toss: 1-3 real flakes over his shoulder. */
+    /** Shovel toss: 1-3 real flakes over his shoulder, sharing the
+     * tossed mass exactly (mass-conserving end-to-end: the profile
+     * lost it, the flakes deposit it back wherever they land). */
     _tossFlakes(g, state, monX, monY) {
         const n = 1 + Math.floor(this._random.next() * TOSS_FLAKES);
         const gx = monX + g.originX + state.x;
         const gy = monY + state.y;
         const back = -state.facing;
+        const each = state.toss / n;
         for (let i = 0; i < n; i++) {
             const vx = back * (TOSS_VX[0] +
                 this._random.next() * (TOSS_VX[1] - TOSS_VX[0]));
             const vy = TOSS_VY[0] +
                 this._random.next() * (TOSS_VY[1] - TOSS_VY[0]);
-            this._spawnFlake(gx, gy - 30, vx, vy);
+            this._spawnFlake(gx, gy - 30, vx, vy, each);
         }
     }
 

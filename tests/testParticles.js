@@ -217,3 +217,23 @@ test('splash droplets arc ballistically and never collide', () => {
     equal(system.landings.length + system.splashes.length, 0,
         'cosmetic droplet produced no collision events');
 });
+
+test('a flake carries its mass to the landing event', () => {
+    const system = new ParticleSystem({ budget: 10 });
+    // A surface 50px below, spanning the flake's fall line.
+    const surfaces = [{ id: 's1', kind: 'window', x: 0, y: 50, w: 100, h: 10,
+        exposed: true }];
+    system.spawn(ParticleType.SNOW, 50, 0, 0, 0, { mass: 0.4 });
+    let landed = null;
+    for (let i = 0; i < 100 && landed === null; i++) {
+        system.step(16, 0, surfaces, { x: 0, y: 0, w: 100, h: 60 });
+        if (system.landings.length > 0)
+            landed = system.landings[0];
+    }
+    ok(landed !== null, 'the flake landed');
+    equal(landed.mass, 0.4, 'landing carries the spawned mass');
+    // Default flakes (no mass given) read as 0: the controller
+    // applies its own default per-flake snow amount.
+    system.spawn(ParticleType.SNOW, 50, 0, 0, 0);
+    equal(system._pool[system._pool.length - 1].mass, 0, 'default mass 0');
+});

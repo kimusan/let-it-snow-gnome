@@ -65,10 +65,13 @@ export default class LetItSnowExtension extends Extension {
         this._surfaceSnapshot = {
             alive: false,
             surfaces: [],
+            // True while the last weather sample saw the overview:
+            // those rects are THUMBNAILS, not real window geometry,
+            // and the gnome layer must not ride them (review I2).
+            overviewVisible: false,
             velocityOf: id => this._peakVelocities.peakOf(id),
             consumed: () => this._peakVelocities.consumed(),
             profileFor: id => this._controller ? this._controller.profileFor(id) : null,
-            primaryMonitor: Main.layoutManager.primaryIndex,
         };
         this._gnomeLayer = new GnomeLayer({
             stage: this._stage,
@@ -77,8 +80,8 @@ export default class LetItSnowExtension extends Extension {
             snapshot: this._surfaceSnapshot,
             // Shovel tosses enter the weather's particle system as
             // real flakes and land as real snow.
-            spawnFlake: (x, y, vx, vy) =>
-                this._controller.spawnEventFlake(x, y, vx, vy),
+            spawnFlake: (x, y, vx, vy, mass) =>
+                this._controller.spawnEventFlake(x, y, vx, vy, mass),
             shellProxy: {
                 idleMonitor: this._idleMonitor,
                 overview: Main.overview,
@@ -166,6 +169,9 @@ export default class LetItSnowExtension extends Extension {
             this._renderer?.clear();
             this._stage.enable(); // disable() + rebuild for the new set
             this._controller.setSpawnRects(spawnRectsForMonitors(Main.layoutManager.monitors));
+            // A hotplug can move the primary index; the layer must
+            // not stay keyed to the old monitor (review M6).
+            this._gnomeLayer?.setMonitor(Main.layoutManager.primaryIndex);
             this._gnomeLayer?.enable();
         });
 
@@ -284,11 +290,15 @@ export default class LetItSnowExtension extends Extension {
 
         // Surface/velocity snapshot for the gnome layer: refreshed
         // every weather tick, peaks held between gnome ticks so
-        // short shake spikes are not aliased away at 8fps.
+        // short shake spikes are not aliased away at 8fps. The
+        // overview flag travels with the rects: during the overview
+        // the sample sees thumbnail geometry, and the gnome layer
+        // must keep hiding until the first post-close sample.
         for (const [id, v] of velocities)
             this._peakVelocities.observe(id, v.speed);
         this._surfaceSnapshot.alive = true;
         this._surfaceSnapshot.surfaces = surfaces;
+        this._surfaceSnapshot.overviewVisible = Main.overview.visible;
 
         this._lastSampleMs = (GLib.get_monotonic_time() - sampleStart) / 1000;
         this._controller.tick(dtMs ?? TICK_MS);
