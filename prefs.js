@@ -1,7 +1,9 @@
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import { geocodeCity } from './src/liveWeather.js';
 
 export default class LetItSnowPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -17,10 +19,12 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
 
         weatherGroup.add(this._switchRow(settings, 'weather-enabled', 'Weather enabled',
             'Render weather on the desktop'));
-        weatherGroup.add(this._comboRow(settings, 'weather-type', 'Type',
-            [['snow', 'Snow'], ['rain', 'Rain']]));
-        weatherGroup.add(this._comboRow(settings, 'intensity', 'Intensity',
-            [['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]));
+        const typeRow = this._comboRow(settings, 'weather-type', 'Type',
+            [['snow', 'Snow'], ['rain', 'Rain']]);
+        weatherGroup.add(typeRow);
+        const intensityRow = this._comboRow(settings, 'intensity', 'Intensity',
+            [['light', 'Light'], ['medium', 'Medium'], ['heavy', 'Heavy']]);
+        weatherGroup.add(intensityRow);
 
         // --- Wind ---
         const windGroup = new Adw.PreferencesGroup({ title: 'Wind' });
@@ -29,19 +33,17 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         const strength = new Gtk.Adjustment({
             lower: 0, upper: 1, step_increment: 0.05, page_increment: 0.2,
         });
-        windGroup.add(this._scaleRow(settings, 'wind-strength', 'Strength', strength));
-        windGroup.add(this._comboRow(settings, 'wind-direction-mode', 'Direction mode',
-            [['fixed', 'Fixed'], ['variable', 'Variable']]));
+        const strengthRow = this._scaleRow(settings, 'wind-strength', 'Strength', strength);
+        windGroup.add(strengthRow);
+        const dirModeRow = this._comboRow(settings, 'wind-direction-mode', 'Direction mode',
+            [['fixed', 'Fixed'], ['variable', 'Variable']]);
+        windGroup.add(dirModeRow);
         const directionRow = this._spinRow(settings, 'wind-direction', 'Direction (degrees)',
             0, 359, 1);
         windGroup.add(directionRow);
-        const updateDirectionSensitive = () => {
-            directionRow.sensitive = settings.get_string('wind-direction-mode') === 'fixed';
-        };
-        settings.connect('changed::wind-direction-mode', updateDirectionSensitive);
-        updateDirectionSensitive();
-        windGroup.add(this._switchRow(settings, 'gusts-enabled', 'Gusts',
-            'Occasional stronger bursts from varying directions'));
+        const gustsRow = this._switchRow(settings, 'gusts-enabled', 'Gusts',
+            'Occasional stronger bursts from varying directions');
+        windGroup.add(gustsRow);
 
         // --- Interaction ---
         const interactGroup = new Adw.PreferencesGroup({ title: 'Interaction' });
@@ -55,6 +57,124 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
             'Moving a window fast shakes its snow off'));
         interactGroup.add(this._comboRow(settings, 'fullscreen-pause', 'Fullscreen pause',
             [['per-monitor', 'Per monitor'], ['global', 'Global'], ['never', 'Never']]));
+
+        // --- Live weather ---
+        const liveGroup = new Adw.PreferencesGroup({ title: 'Live weather' });
+        page.add(liveGroup);
+
+        liveGroup.add(this._comboRow(settings, 'weather-source', 'Weather source',
+            [['manual', 'Manual'], ['live', 'Live (real conditions)']]));
+        const locationRow = this._comboRow(settings, 'location-mode', 'Location',
+            [['auto', 'Automatic (GeoClue)'], ['manual', 'Search city']]);
+        liveGroup.add(locationRow);
+
+        // City search: entry fires on Enter, results appear as
+        // clickable rows; picking one stores the location. Stale
+        // async results are ignored via a generation counter.
+        const searchRow = new Adw.ActionRow({ title: 'City search' });
+        const searchEntry = new Gtk.SearchEntry({
+            hexpand: true,
+            placeholder_text: 'Type a city and press Enter',
+        });
+        searchRow.add_suffix(searchEntry);
+        liveGroup.add(searchRow);
+        const searchResults = [];
+        const clearResults = () => {
+            for (const row of searchResults)
+                liveGroup.remove(row);
+            searchResults.length = 0;
+        };
+        const cityRow = new Adw.ActionRow({
+            title: 'Selected location',
+            subtitle: settings.get_string('location-name') || 'None',
+        });
+        liveGroup.add(cityRow);
+        let searchGen = 0;
+        searchEntry.connect('activate', () => {
+            const query = searchEntry.text.trim();
+            if (!query)
+                return;
+            clearResults();
+            const gen = ++searchGen;
+            geocodeCity(query).then(results => {
+                if (gen !== searchGen)
+                    return; // a newer search superseded this one
+                for (const r of results.slice(0, 5)) {
+                    const row = new Adw.ActionRow({
+                        title: r.name,
+                        subtitle: `${r.lat.toFixed(2)}, ${r.lon.toFixed(2)}`,
+                        activatable: true,
+                    });
+                    row.connect('activated', () => {
+                        settings.set_string('location-name', r.name);
+                        settings.set_double('location-lat', r.lat);
+                        settings.set_double('location-lon', r.lon);
+                        cityRow.subtitle = r.name;
+                        clearResults();
+                    });
+                    searchResults.push(row);
+                    liveGroup.add(row);
+                }
+                if (results.length === 0) {
+                    const none = new Adw.ActionRow({
+                        title: `No city matching "${query}"`,
+                    });
+                    searchResults.push(none);
+                    liveGroup.add(none);
+                }
+            }).catch(e => {
+                if (gen !== searchGen)
+                    return;
+                const errRow = new Adw.ActionRow({
+                    title: 'City search failed',
+                    subtitle: String(e),
+                });
+                searchResults.push(errRow);
+                liveGroup.add(errRow);
+            });
+        });
+
+        // Status: the extension writes live-status / live-last-success
+        // over GSettings (prefs is a separate process); render them
+        // with a local minute timer for the "updated N min ago" part.
+        const statusRow = new Adw.ActionRow({ title: 'Status' });
+        const statusLabel = new Gtk.Label({ wrap: true });
+        statusRow.add_suffix(statusLabel);
+        liveGroup.add(statusRow);
+        const updateStatus = () => {
+            const text = settings.get_string('live-status') || 'Not in live mode';
+            const last = settings.get_int64('live-last-success');
+            if (last > 0) {
+                const min = Math.max(0, Math.round((Date.now() / 1000 - last) / 60));
+                statusLabel.label = `${text} - updated ${min} min ago`;
+            } else {
+                statusLabel.label = text;
+            }
+        };
+        settings.connect('changed::live-status', updateStatus);
+        settings.connect('changed::live-last-success', updateStatus);
+        updateStatus();
+        const statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
+            updateStatus();
+            return GLib.SOURCE_CONTINUE;
+        });
+        window.connect('destroy', () => GLib.source_remove(statusTimer));
+
+        // In live mode the sky owns the weather-defining rows; the
+        // master switch and the interaction rows stay with the user.
+        const updateLiveSensitive = () => {
+            const live = settings.get_string('weather-source') === 'live';
+            for (const row of [typeRow, intensityRow, strengthRow, dirModeRow, gustsRow])
+                row.sensitive = !live;
+            directionRow.sensitive =
+                !live && settings.get_string('wind-direction-mode') === 'fixed';
+            searchRow.sensitive =
+                settings.get_string('location-mode') === 'manual';
+        };
+        settings.connect('changed::weather-source', updateLiveSensitive);
+        settings.connect('changed::wind-direction-mode', updateLiveSensitive);
+        settings.connect('changed::location-mode', updateLiveSensitive);
+        updateLiveSensitive();
 
         // --- Performance ---
         const perfGroup = new Adw.PreferencesGroup({ title: 'Performance' });
