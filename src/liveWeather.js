@@ -194,6 +194,7 @@ export class LiveWeatherService {
         if (this._stopped)
             return;
         const live = mapReport(report);
+        this._settings.set_int('live-weather-code', report.weathercode);
         this._settings.set_int64('live-last-success', Math.floor(Date.now() / 1000));
         this._setStatus(live.precipitating
             ? `Live: ${live.intensity} ${live.type}, ` +

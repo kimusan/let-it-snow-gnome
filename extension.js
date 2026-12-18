@@ -64,7 +64,8 @@ export default class LetItSnowExtension extends Extension {
             if (key === 'watchdog-budget')
                 return;
             // Status keys are written by the live service itself.
-            if (key === 'live-status' || key === 'live-last-success')
+            if (key === 'live-status' || key === 'live-last-success' ||
+                key === 'live-weather-code')
                 return;
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {

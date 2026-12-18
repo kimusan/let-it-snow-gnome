@@ -130,5 +130,15 @@
       <summary>Live weather last success</summary>
       <description>Unix time of the last successful live weather poll; 0 means never.</description>
     </key>
+    <key name="live-weather-code" type="i">
+      <default>-1</default>
+      <summary>Live weather code</summary>
+      <description>WMO weather code from the last successful live poll; -1 means never connected.</description>
+    </key>
+    <key name="show-panel-icon" type="b">
+      <default>true</default>
+      <summary>Show panel icon</summary>
+      <description>Show a panel icon with the master switch, the current weather and preferences access.</description>
+    </key>
   </schema>
 </schemalist>

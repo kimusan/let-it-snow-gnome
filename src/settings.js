@@ -28,5 +28,6 @@ export function snapshot(settings) {
         fullscreenPause: settings.get_string('fullscreen-pause'),
         budget: settings.get_int('watchdog-budget'),
         weatherSource: settings.get_string('weather-source'),
+        showPanelIcon: settings.get_boolean('show-panel-icon'),
     };
 }
