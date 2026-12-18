@@ -76,6 +76,9 @@ snow has piled up — the panel, or the top edge of a window — and
 the moment you touch the keyboard or mouse they finish what they
 are doing and leave.
 
+Who they are and why they gripe, nap, and parachute the way they
+do: [The Gnomes](docs/gnome-story.md).
+
 The gnomes live in the same snow as the weather does. Their feet
 ride the actual pile surface, up over ridges and down into their
 own digs: shovelling moves real snow mass, the ground sinks under
