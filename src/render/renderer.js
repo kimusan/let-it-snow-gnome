@@ -23,8 +23,10 @@
 // Side streaks: translucent water lines running down a window's side
 // edges while overflow flows toward them. Length per unit of side
 // flow (px) and the hard cap (px) - a streak must never outgrow the
-// window it runs down.
-const STREAK_PX_PER_FLOW = 0.5;
+// window it runs down. The factor is deliberately generous: typical
+// side flows sit near 10 units and a stingier draw proved invisible
+// in live verification.
+const STREAK_PX_PER_FLOW = 1.5;
 const STREAK_MAX_PX = 250;
 
 /** Streak length (px) for a side-flow amount; 0 when there is no flow. */
@@ -32,6 +34,24 @@ export function sideStreakLength(flow) {
     if (!(flow > 0))
         return 0;
     return Math.min(STREAK_MAX_PX, flow * STREAK_PX_PER_FLOW);
+}
+
+// Adwaita-style windows cut rounded corners (about 12px) inside the
+// bounding rectangle, so a full-width pile drawn as a hard rectangle
+// sticks out over the curve. Piles instead taper to nothing at the
+// rect corners - which also reads as a natural drift shape.
+export const CORNER_INSET = 12;
+
+/**
+ * Height scale (0..1) for a pile at horizontal position x on a
+ * surface of drawn width w: 1 across the middle, easing to 0 at
+ * both corners over CORNER_INSET px (smoothstep). Narrow surfaces
+ * shrink the inset so they never fade to nothing mid-span.
+ */
+export function cornerTaper(x, w, inset = CORNER_INSET) {
+    const eff = Math.max(1, Math.min(inset, w / 2));
+    const t = Math.max(0, Math.min(1, Math.min(x, w - x) / eff));
+    return t * t * (3 - 2 * t);
 }
 
 export class NullRenderer {

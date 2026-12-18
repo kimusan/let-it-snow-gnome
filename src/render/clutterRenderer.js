@@ -3,7 +3,7 @@ import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 import Cairo from 'cairo';
 import { ParticleType } from '../weather/particles.js';
-import { sideStreakLength } from './renderer.js';
+import { sideStreakLength, cornerTaper, CORNER_INSET } from './renderer.js';
 
 // Snow pile canvas height (px); edgeLimit (40) stays below this.
 const PROFILE_MAX_DEPTH = 64;
@@ -13,8 +13,13 @@ const RAIN_TEX_H = 18;
 const SPLASH_TEX = 4;
 // Side streaks: width (px) and the minimum flow length (px) below
 // which the streak is not worth an actor.
-const STREAK_WIDTH = 3;
+const STREAK_WIDTH = 4;
 const STREAK_MIN_PX = 2;
+// The water sheen is drawn as a thin film, not with its full
+// simulation depth: the profile keeps water up to waterLimit (6px)
+// to time overflow and drips, but a 6px raised band reads as piled
+// water, not a film.
+const WATER_FILM_MAX_PX = 3;
 
 /**
  * Particle textures are generated as premultiplied RGBA pixels in JS
@@ -285,12 +290,14 @@ export class ClutterRenderer {
      * are cached in JS shadows so unchanged streaks cost no FFI.
      */
     _syncStreaks(entry, rect, profile, monitorActor) {
+        // Streaks hang from just below the corner arc, not the rect
+        // corner: rounded CSD windows have no surface up there.
         this._syncOneStreak(entry, 'streakL',
             sideStreakLength(profile ? profile.leftFlow : 0),
-            rect.x, rect.y, monitorActor);
+            rect.x, rect.y + CORNER_INSET, monitorActor);
         this._syncOneStreak(entry, 'streakR',
             sideStreakLength(profile ? profile.rightFlow : 0),
-            rect.x + rect.w - STREAK_WIDTH, rect.y, monitorActor);
+            rect.x + rect.w - STREAK_WIDTH, rect.y + CORNER_INSET, monitorActor);
     }
 
     _syncOneStreak(entry, key, len, x, y, monitorActor) {
@@ -311,7 +318,7 @@ export class ClutterRenderer {
                 height: STREAK_MIN_PX,
             });
             streak.background_color =
-                Clutter.Color.from_string('rgba(140,180,235,0.35)')[1];
+                Clutter.Color.from_string('rgba(140,180,235,0.55)')[1];
             streak._lisFlowVisible = false;
             streak._lisLen = -1;
             streak._lisX = NaN;
@@ -374,19 +381,25 @@ export class ClutterRenderer {
             const n = profile.columnCount;
             const res = profile.resolution;
 
-            // Snow: a smooth white mass growing up from the bottom edge.
+            // Snow: a smooth white mass growing up from the bottom
+            // edge, tapering to nothing at both corners so it never
+            // sticks out over a rounded CSD window's cut corners (and
+            // reads as a natural drift even on square-edged windows).
             cr.setSourceRGBA(0.97, 0.99, 1, 0.96);
             cr.moveTo(0, h);
             for (let i = 0; i < n; i++) {
                 const x = Math.min(i * res, w);
-                const y = h - Math.min(profile.heightAt(i * res), h - 1);
+                const scale = cornerTaper(x, w);
+                const y = h - Math.min(profile.heightAt(i * res) * scale, h - 1);
                 cr.lineTo(x, y);
             }
             cr.lineTo(w, h);
             cr.closePath();
             cr.fill();
 
-            // Water: a translucent sheen riding on top of the snow line.
+            // Water: a translucent film riding on top of the snow
+            // line, drawn thin (WATER_FILM_MAX_PX) regardless of the
+            // simulated depth, which only exists to time overflow.
             let anyWater = false;
             for (let i = 0; i < n; i++) {
                 if (profile.waterHeightAt(i * res) > 0) {
@@ -399,8 +412,10 @@ export class ClutterRenderer {
                 cr.moveTo(0, h);
                 for (let i = 0; i < n; i++) {
                     const x = Math.min(i * res, w);
-                    const snow = Math.min(profile.heightAt(i * res), h - 1);
-                    const water = Math.min(profile.waterHeightAt(i * res), h - 1);
+                    const scale = cornerTaper(x, w);
+                    const snow = Math.min(profile.heightAt(i * res) * scale, h - 1);
+                    const water = Math.min(
+                        profile.waterHeightAt(i * res) * scale, WATER_FILM_MAX_PX);
                     cr.lineTo(x, h - snow - water);
                 }
                 cr.lineTo(w, h);
