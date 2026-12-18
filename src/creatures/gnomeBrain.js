@@ -1,0 +1,141 @@
+// Pure module: no gi:// imports, runs under plain gjs.
+// The gnome "brain": a small state machine driving one gnome's
+// panel visit. All decisions go through the injectable random so
+// tests are deterministic.
+
+// Sprite rows on the sheet: index = row.
+export const ACTIONS = ['walk', 'shovel', 'umbrella', 'sleep'];
+
+const ACTION_FPS = 8; // sprite frames per second
+const FRAME_MS = 1000 / ACTION_FPS;
+const FRAMES_PER_LOOP = 4;
+// How far off-screen a gnome starts and must reach to be gone,
+// and how far from the panel edges acting spots are chosen.
+const MARGIN = 80;
+
+function pickAction(snowing, random) {
+    if (snowing)
+        return ACTIONS.indexOf('shovel');
+    // Umbrella (row 2) or sleep (row 3) - the sleep row already
+    // contains the umbrella, so the split is cosmetic variety.
+    return random.next() < 0.5
+        ? ACTIONS.indexOf('umbrella') : ACTIONS.indexOf('sleep');
+}
+
+export class Gnome {
+    constructor({ personality, random, startX, facing, panelWidth,
+        speedPxPerSec }) {
+        this.personality = personality;
+        this._random = random;
+        this._facing = facing;
+        this._panelWidth = panelWidth;
+        this._speed = speedPxPerSec;
+        this._state = 'entering';
+        this._x = startX;
+        // Acting spot: anywhere with margin from both edges.
+        this._spot = MARGIN +
+            random.next() * Math.max(0, panelWidth - 2 * MARGIN);
+        this._frame = 0;
+        this._frameAcc = 0;
+        this._action = null; // chosen on arrival
+        this._loopsLeft = 0;
+        this._loopFrame = 0;
+        this._hidden = false;
+        // Reused per-step result: no per-step allocations.
+        this._out = { x: 0, facing: 1, action: 0, frame: 0,
+            visible: true, done: false };
+    }
+
+    _walk(dtMs, target) {
+        const dir = Math.sign(target - this._x);
+        if (dir !== 0)
+            this._facing = dir;
+        const step = this._speed * dtMs / 1000;
+        if (Math.abs(target - this._x) <= step) {
+            this._x = target;
+            return true;
+        }
+        this._x += dir * step;
+        return false;
+    }
+
+    _advanceFrame(dtMs) {
+        this._frameAcc += dtMs;
+        if (this._frameAcc >= FRAME_MS) {
+            this._frameAcc -= FRAME_MS;
+            this._frame = (this._frame + 1) % FRAMES_PER_LOOP;
+            this._loopFrame++;
+            return true;
+        }
+        return false;
+    }
+
+    step(dtMs, world) {
+        const out = this._out;
+        if (!world.masterEnabled || !world.creaturesEnabled) {
+            // Gone for good: the director culls us, the glue
+            // destroys the actor.
+            this._state = 'gone';
+            this._hidden = true;
+        }
+
+        // Sprite animation runs in every visible state, including
+        // the walk; the boundary flag drives loop logic in acting.
+        const boundary = this._advanceFrame(dtMs);
+
+        switch (this._state) {
+        case 'entering': {
+            // Nothing to wrap up yet: activity turns an entering
+            // gnome straight around.
+            if (world.active) {
+                this._state = 'leaving';
+                break;
+            }
+            if (this._walk(dtMs, this._spot)) {
+                this._state = 'acting';
+                this._action = pickAction(world.snowing, this._random);
+                this._loopsLeft = 1 + Math.floor(this._random.next() * 3);
+                this._loopFrame = 0;
+                this._frame = 0;
+            }
+            break;
+        }
+        case 'acting': {
+            // One loop-frame boundary per step call at most: the
+            // visit wraps up at the boundary, never mid-frame.
+            if (world.active && boundary) {
+                this._state = 'leaving';
+                break;
+            }
+            if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
+                this._loopsLeft--;
+                if (this._loopsLeft <= 0) {
+                    this._state = 'leaving';
+                    break;
+                }
+                // Weather may have flipped since the last loop.
+                this._action = pickAction(world.snowing, this._random);
+            }
+            break;
+        }
+        case 'leaving': {
+            const exitX = this._facing === 1
+                ? this._panelWidth + MARGIN : -MARGIN;
+            if (this._walk(dtMs, exitX))
+                this._state = 'gone';
+            break;
+        }
+        case 'gone':
+            break;
+        }
+
+        out.x = this._x;
+        out.facing = this._facing;
+        out.action = this._state === 'entering' || this._state === 'leaving'
+            ? ACTIONS.indexOf('walk') : this._action;
+        out.frame = this._frame;
+        out.visible = this._state !== 'gone' && !this._hidden;
+        out.done = this._state === 'gone';
+        return out;
+    }
+}

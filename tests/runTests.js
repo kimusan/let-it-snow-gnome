@@ -12,6 +12,7 @@ import './testController.js';
 import './testRenderer.js';
 import './testWeatherMap.js';
 import './testDisplay.js';
+import './testGnomeBrain.js';
 import './testWatchdog.js';
 
 const result = runAll();
