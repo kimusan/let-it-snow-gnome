@@ -140,5 +140,10 @@
       <summary>Show panel icon</summary>
       <description>Show a panel icon with the master switch, the current weather and preferences access.</description>
     </key>
+    <key name="creatures-enabled" type="b">
+      <default>true</default>
+      <summary>Gnomes enabled</summary>
+      <description>Small gnomes occasionally visit the panel while the computer is idle.</description>
+    </key>
   </schema>
 </schemalist>

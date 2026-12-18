@@ -10,6 +10,7 @@ import { ClutterRenderer } from './src/render/clutterRenderer.js';
 import { BudgetController, SafeTicker } from './src/watchdog.js';
 import { LiveWeatherService } from './src/liveWeather.js';
 import { PanelIndicator } from './src/indicator.js';
+import { GnomeLayer } from './src/creatures/gnomeLayer.js';
 import { effectiveSnapshot } from './src/weather/weatherMap.js';
 
 const TICK_MS = 33; // ~30 fps
@@ -47,6 +48,35 @@ export default class LetItSnowExtension extends Extension {
         });
         this._indicator.setActive(initialSnapshot.enabled);
 
+        // Gnomes: the layer reads the master switch and creatures
+        // setting via the world provider each tick; presence is
+        // master-switch-gated (they appear on live-dry days too),
+        // snowing comes from the applied snapshot.
+        this._appliedSnapshot = initialSnapshot;
+        // GNOME 46 removed Main.layoutManager.idleMonitor; the core
+        // idle monitor now lives on the backend. Resolve once.
+        this._idleMonitor = Main.layoutManager.idleMonitor ??
+            global.backend.get_core_idle_monitor();
+        this._gnomeLayer = new GnomeLayer({
+            settings: this._settings,
+            stage: this._stage,
+            monitor: 0, // primary
+            dir: this.path,
+            shellProxy: {
+                idleMonitor: this._idleMonitor,
+                overview: Main.overview,
+                layoutManager: Main.layoutManager,
+            },
+            worldProvider: () => ({
+                active: this._idleMonitor.get_idletime() < 10000,
+                snowing: this._appliedSnapshot.enabled &&
+                    this._appliedSnapshot.type === 'snow',
+                masterEnabled: this._settings.get_boolean('weather-enabled'),
+                creaturesEnabled: this._settings.get_boolean('creatures-enabled'),
+            }),
+        });
+        this._gnomeLayer.enable();
+
         this._tracker = new WindowTracker();
         this._tracker.start();
         this._lastSurfaceIds = new Set();
@@ -75,6 +105,9 @@ export default class LetItSnowExtension extends Extension {
             // indicator owns its own visibility.
             if (key === 'live-status' || key === 'live-last-success' ||
                 key === 'live-weather-code' || key === 'show-panel-icon')
+                return;
+            // The gnome layer reads this next tick; no re-apply.
+            if (key === 'creatures-enabled')
                 return;
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {
@@ -110,9 +143,13 @@ export default class LetItSnowExtension extends Extension {
             if (!this._controller)
                 return;
             console.log(`[let-it-snow] monitors changed: ${Main.layoutManager.monitors.length} monitor(s); rebuilding stage`);
+            // Gnome actors are stage children too: they die before the
+            // stage does, same ordering as renderer.clear().
+            this._gnomeLayer?.disable();
             this._renderer?.clear();
             this._stage.enable(); // disable() + rebuild for the new set
             this._controller.setSpawnRects(spawnRectsForMonitors(Main.layoutManager.monitors));
+            this._gnomeLayer?.enable();
         });
 
         // Watchdog: measure each tick's cost, feed the budget controller,
@@ -271,6 +308,7 @@ export default class LetItSnowExtension extends Extension {
         });
         this._controller.applySettings(effective);
         this._indicator?.setActive(effective.enabled);
+        this._appliedSnapshot = effective;
     }
 
     disable() {
@@ -289,6 +327,8 @@ export default class LetItSnowExtension extends Extension {
         this._safeTicker = null;
         this._budgetController = null;
         this._stopLiveService();
+        this._gnomeLayer?.disable();
+        this._gnomeLayer = null;
         this._indicator?.destroy();
         this._indicator = null;
         this._tracker?.stop();
