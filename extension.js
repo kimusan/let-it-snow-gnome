@@ -18,10 +18,10 @@ export default class LetItSnowExtension extends Extension {
         this._stage.enable();
         this._renderer = new ClutterRenderer(this._stage);
         this._settings = getSettings();
-
         const monitors = Main.layoutManager.monitors;
         const spawnRects = spawnRectsForMonitors(monitors);
         const initialSnapshot = snapshot(this._settings);
+        this._renderer.setCornerDrape(initialSnapshot.cornerDrape);
         this._controller = new WeatherController({
             renderer: this._renderer,
             settings: initialSnapshot,
@@ -47,6 +47,10 @@ export default class LetItSnowExtension extends Extension {
         this._settingsChangedId = this._settings.connect('changed', (settings, key) => {
             if (key === 'fullscreen-pause')
                 this._fullscreenPauseMode = settings.get_string('fullscreen-pause');
+            if (key === 'corner-drape') {
+                this._renderer?.setCornerDrape(settings.get_boolean('corner-drape'));
+                return;
+            }
             if (key === 'watchdog-budget')
                 return;
             this._controller.applySettings({

@@ -42,6 +42,29 @@ export function sideStreakLength(flow) {
 // rect corners - which also reads as a natural drift shape.
 export const CORNER_INSET = 12;
 
+// How far snow may droop below the edge line at the corners (px),
+// covering a rounded CSD corner cut. Matches the typical Adwaita
+// corner radius.
+export const CORNER_DROP = 12;
+
+function smoothstep01(t) {
+    return t * t * (3 - 2 * t);
+}
+
+/**
+ * How far (px) the drawn pile hangs below the edge line at x on a
+ * surface of drawn width w: full droop at the corners (capped at
+ * CORNER_DROP and by the local snow height - thin dusting barely
+ * hangs), easing to nothing CORNER_INSET inward.
+ */
+export function cornerDrape(x, w, snowHeight, dropPx = CORNER_DROP) {
+    if (!(snowHeight > 0))
+        return 0;
+    const eff = Math.max(1, Math.min(CORNER_INSET, w / 2));
+    const t = Math.max(0, Math.min(1, Math.min(x, w - x) / eff));
+    return Math.min(snowHeight, dropPx) * (1 - smoothstep01(t));
+}
+
 /**
  * Height scale (0..1) for a pile at horizontal position x on a
  * surface of drawn width w: 1 across the middle, easing to 0 at

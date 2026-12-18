@@ -49,6 +49,8 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
 
         interactGroup.add(this._switchRow(settings, 'collect-on-windows', 'Collect on windows',
             'Snow and water collect on exposed window edges and panels'));
+        interactGroup.add(this._switchRow(settings, 'corner-drape', 'Hang snow over corners',
+            'Drape the pile ends past the window edge to cover rounded corners'));
         interactGroup.add(this._switchRow(settings, 'shakeoff-enabled', 'Shake off on fast movement',
             'Moving a window fast shakes its snow off'));
         interactGroup.add(this._comboRow(settings, 'fullscreen-pause', 'Fullscreen pause',

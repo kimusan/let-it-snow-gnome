@@ -23,6 +23,7 @@ export function snapshot(settings) {
         windDirection: settings.get_int('wind-direction'),
         gusts: settings.get_boolean('gusts-enabled'),
         collectOnWindows: settings.get_boolean('collect-on-windows'),
+        cornerDrape: settings.get_boolean('corner-drape'),
         shakeoff: settings.get_boolean('shakeoff-enabled'),
         fullscreenPause: settings.get_string('fullscreen-pause'),
         budget: settings.get_int('watchdog-budget'),

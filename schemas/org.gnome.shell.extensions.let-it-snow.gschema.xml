@@ -61,6 +61,11 @@
       <summary>Collect on windows</summary>
       <description>Snow piles and water collect on exposed window edges and panels.</description>
     </key>
+    <key name="corner-drape" type="b">
+      <default>true</default>
+      <summary>Hang snow over corners</summary>
+      <description>Drape pile ends a few pixels past the window edge so rounded corners do not stick out.</description>
+    </key>
     <key name="shakeoff-enabled" type="b">
       <default>true</default>
       <summary>Shake off on fast movement</summary>

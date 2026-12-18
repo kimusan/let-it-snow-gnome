@@ -3,10 +3,15 @@ import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 import Cairo from 'cairo';
 import { ParticleType } from '../weather/particles.js';
-import { sideStreakLength, cornerTaper, CORNER_INSET } from './renderer.js';
+import { sideStreakLength, cornerTaper, cornerDrape, CORNER_INSET, CORNER_DROP } from './renderer.js';
 
-// Snow pile canvas height (px); edgeLimit (40) stays below this.
+// Snow pile canvas: PROFILE_MAX_DEPTH above the edge line (edgeLimit
+// is 40, so 64 leaves headroom) plus CORNER_DROP below it, where the
+// draped pile ends hang over rounded corners. The canvas's bottom is
+// the edge line plus the droop; the edge line itself sits at
+// PROFILE_MAX_DEPTH from the top.
 const PROFILE_MAX_DEPTH = 64;
+const PROFILE_CANVAS_H = PROFILE_MAX_DEPTH + CORNER_DROP;
 const SNOW_TEX = 10;
 const RAIN_TEX_W = 4;
 const RAIN_TEX_H = 18;
@@ -89,6 +94,9 @@ export class ClutterRenderer {
         // the watchdog's recovery bar during normal use.
         this._bounds = [];
         this._boundsByIndex = [];
+        // Corner drape (fake rounded-corner support): pile ends hang
+        // below the edge line. Default on; live-toggled via settings.
+        this._cornerDrape = true;
         try {
             this._snowTex = makeBlobImage(SNOW_TEX, 1, 1, 1);
             this._rainTex = makeStreakImage(RAIN_TEX_W, RAIN_TEX_H);
@@ -246,7 +254,7 @@ export class ClutterRenderer {
                 const area = new St.DrawingArea({
                     reactive: false,
                     width: rect.w,
-                    height: PROFILE_MAX_DEPTH,
+                    height: PROFILE_CANVAS_H,
                 });
                 entry = { area, profile: null, monitor, streakL: null, streakR: null };
                 area.visible = this._pilesVisible;
@@ -257,7 +265,7 @@ export class ClutterRenderer {
                 this._profileAreas.set(id, entry);
             }
             if (entry.area.width !== rect.w)
-                entry.area.set_size(rect.w, PROFILE_MAX_DEPTH);
+                entry.area.set_size(rect.w, PROFILE_CANVAS_H);
             if (entry.monitor !== monitor) {
                 entry.monitor = monitor;
                 const maNew = this._monitorActor(monitor);
@@ -363,6 +371,22 @@ export class ClutterRenderer {
         }
     }
 
+    /**
+     * Toggle the corner drape (fake rounded-corner support). Repaints
+     * every pile immediately: a settings flip must show at once, not
+     * at the next dirty-marked tick.
+     */
+    setCornerDrape(enabled) {
+        this._cornerDrape = !!enabled;
+        for (const [, entry] of this._profileAreas) {
+            try {
+                entry.area.queue_repaint();
+            } catch (e) {
+                // an area destroyed mid-iteration is simply gone
+            }
+        }
+    }
+
     drawProfile(id, profile) {
         const entry = this._profileAreas.get(id);
         if (!entry)
@@ -380,26 +404,47 @@ export class ClutterRenderer {
             const [w, h] = area.get_surface_size();
             const n = profile.columnCount;
             const res = profile.resolution;
+            // The window's top edge line inside the canvas; the space
+            // below it exists only for the corner drape.
+            const edgeY = h - CORNER_DROP;
 
-            // Snow: a smooth white mass growing up from the bottom
-            // edge, tapering to nothing at both corners so it never
-            // sticks out over a rounded CSD window's cut corners (and
-            // reads as a natural drift even on square-edged windows).
+            // Snow. With the drape on, the pile keeps full height to
+            // the corners and its ends droop below the edge line -
+            // snow overhanging a roof edge - which covers a rounded
+            // CSD corner's cut. With it off, the pile tapers to
+            // nothing at the corners so nothing sticks out over the
+            // cut at all.
             cr.setSourceRGBA(0.97, 0.99, 1, 0.96);
-            cr.moveTo(0, h);
-            for (let i = 0; i < n; i++) {
-                const x = Math.min(i * res, w);
-                const scale = cornerTaper(x, w);
-                const y = h - Math.min(profile.heightAt(i * res) * scale, h - 1);
-                cr.lineTo(x, y);
+            cr.moveTo(0, edgeY);
+            if (this._cornerDrape) {
+                for (let i = 0; i < n; i++) {
+                    const x = Math.min(i * res, w);
+                    cr.lineTo(x, edgeY - Math.min(profile.heightAt(i * res), edgeY - 1));
+                }
+                // Down the right end, then trace the bottom (with the
+                // droop) back to the left corner.
+                cr.lineTo(w, edgeY + cornerDrape(w, w, profile.heightAt((n - 1) * res)));
+                for (let i = n - 1; i >= 0; i--) {
+                    const x = Math.min(i * res, w);
+                    cr.lineTo(x, edgeY + cornerDrape(x, w, profile.heightAt(i * res)));
+                }
+                // The reverse loop ends at the left corner's droop;
+                // closePath draws the left edge back up to the start.
+            } else {
+                for (let i = 0; i < n; i++) {
+                    const x = Math.min(i * res, w);
+                    const scale = cornerTaper(x, w);
+                    cr.lineTo(x, edgeY - Math.min(profile.heightAt(i * res) * scale, edgeY - 1));
+                }
+                cr.lineTo(w, edgeY);
             }
-            cr.lineTo(w, h);
             cr.closePath();
             cr.fill();
 
             // Water: a translucent film riding on top of the snow
             // line, drawn thin (WATER_FILM_MAX_PX) regardless of the
             // simulated depth, which only exists to time overflow.
+            // Water does not drape; it ends at the edge line.
             let anyWater = false;
             for (let i = 0; i < n; i++) {
                 if (profile.waterHeightAt(i * res) > 0) {
@@ -409,16 +454,16 @@ export class ClutterRenderer {
             }
             if (anyWater) {
                 cr.setSourceRGBA(0.45, 0.65, 0.9, 0.4);
-                cr.moveTo(0, h);
+                cr.moveTo(0, edgeY);
                 for (let i = 0; i < n; i++) {
                     const x = Math.min(i * res, w);
-                    const scale = cornerTaper(x, w);
-                    const snow = Math.min(profile.heightAt(i * res) * scale, h - 1);
+                    const scale = this._cornerDrape ? 1 : cornerTaper(x, w);
+                    const snow = Math.min(profile.heightAt(i * res) * scale, edgeY - 1);
                     const water = Math.min(
                         profile.waterHeightAt(i * res) * scale, WATER_FILM_MAX_PX);
-                    cr.lineTo(x, h - snow - water);
+                    cr.lineTo(x, edgeY - snow - water);
                 }
-                cr.lineTo(w, h);
+                cr.lineTo(w, edgeY);
                 cr.closePath();
                 cr.fill();
             }

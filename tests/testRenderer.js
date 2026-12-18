@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { NullRenderer, sideStreakLength, cornerTaper, CORNER_INSET } from '../src/render/renderer.js';
+import { NullRenderer, sideStreakLength, cornerTaper, cornerDrape, CORNER_INSET, CORNER_DROP } from '../src/render/renderer.js';
 
 test('side streak length follows the flow', () => {
     equal(sideStreakLength(0), 0, 'no flow, no streak');
@@ -44,4 +44,18 @@ test('corner taper fades the pile ends', () => {
     ok(mid > 0 && mid < 1, `ramps smoothly inside the inset, got ${mid}`);
     equal(cornerTaper(50, 100), 1, 'narrow surface keeps full height mid-span');
     ok(cornerTaper(10, 16) > 0, 'degenerate-narrow surface still draws something');
+});
+
+test('corner drape hangs snow past the edge line at the corners', () => {
+    // User idea: instead of tapering away from rounded corners, snow
+    // should overhang them - hang a few px below the edge line at the
+    // pile ends, like snow drooping over a roof edge.
+    equal(cornerDrape(0, 500, 20), CORNER_DROP, 'full droop at the very corner, capped by drop');
+    equal(cornerDrape(250, 500, 20), 0, 'no droop mid-window');
+    equal(cornerDrape(CORNER_DROP, 500, 20), 0, 'no droop beyond the inset');
+    const mid = cornerDrape(5, 500, 20);
+    ok(mid > 0 && mid < CORNER_DROP, `smooth droop inside the inset, got ${mid}`);
+    equal(cornerDrape(0, 500, 4), 4, 'droop follows the local snow height when shallow');
+    equal(cornerDrape(0, 500, 0), 0, 'no snow, no droop');
+    ok(cornerDrape(2, 16, 20) > 0, 'narrow surface still drapes');
 });
