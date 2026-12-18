@@ -89,6 +89,19 @@ test('leaving gnomes scurry: twice the stroll speed', () => {
     equal(Math.round(x0), 560);
 });
 
+test('persistent snow does not chain shovel stints forever', () => {
+    // Arrival: spot at startX (0.5). Shovel budget pinned by 0.99
+    // -> 7 loops = 3.5s. Then leaving scurries 580px at 120px/s
+    // (~4.8s). The whole visit must be done well inside 15s.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.99),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    let done = false;
+    for (let i = 0; i < 1000 && !done; i++)
+        done = g.step(16, { active: false, snowing: true,
+            masterEnabled: true, creaturesEnabled: true }).done;
+    ok(done, `visit never ended (state=${g._state}, loops=${g._loopsLeft})`);
+});
+
 test('director sends no one before 60s idle and when master off', () => {
     const d = new GnomeDirector({ random: seqRandom(0) });
     let r = d.update(1000, { idleMs: 30000, active: false,

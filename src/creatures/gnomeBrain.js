@@ -102,6 +102,7 @@ export class Gnome {
             if (this._walk(dtMs, this._spot, this._speed)) {
                 this._state = 'acting';
                 this._action = pickAction(world.snowing, this._random);
+                this._actionSnowing = world.snowing;
                 this._loopsLeft = pickLoops(this._action, this._random);
                 this._loopFrame = 0;
                 this._frame = 0;
@@ -121,9 +122,15 @@ export class Gnome {
                     this._state = 'leaving';
                     break;
                 }
-                // Weather may have flipped since the last loop.
-                this._action = pickAction(world.snowing, this._random);
-                this._loopsLeft = pickLoops(this._action, this._random);
+                // A weather flip re-picks the action with a fresh
+                // budget; unchanged weather only counts the loops
+                // down (resetting every loop would chain stints
+                // forever while it keeps snowing).
+                if (world.snowing !== this._actionSnowing) {
+                    this._actionSnowing = world.snowing;
+                    this._action = pickAction(world.snowing, this._random);
+                    this._loopsLeft = pickLoops(this._action, this._random);
+                }
             }
             break;
         }
