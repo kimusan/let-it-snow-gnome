@@ -44,6 +44,9 @@ export default class LetItSnowExtension extends Extension {
         this._costN = 0;
         this._costSum = 0;
         this._costMax = 0;
+        this._simSum = 0;
+        this._renderSum = 0;
+        this._sampleSum = 0;
         // Every settings change reaches the running controller
         // immediately; the watchdog-owned budget key is the only
         // exception (prefs just displays it).
@@ -87,17 +90,29 @@ export default class LetItSnowExtension extends Extension {
             const costMs = (GLib.get_monotonic_time() - start) / 1000;
             this._costN++;
             this._costSum += costMs;
+            this._sampleSum += this._lastSampleMs ?? 0;
+            this._simSum += this._controller.lastSimMs;
+            this._renderSum += this._controller.lastRenderMs;
             if (costMs > this._costMax)
                 this._costMax = costMs;
             if (this._costN >= 300) {
                 // One line per ~10 s: the real tick-cost evidence for
-                // performance notes and watchdog tuning.
-                console.log(`[let-it-snow] perf: ${this._costN} ticks ` +
-                    `mean=${(this._costSum / this._costN).toFixed(2)}ms ` +
-                    `max=${this._costMax.toFixed(2)}ms budget=${this._appliedBudget}`);
+                // performance notes and watchdog tuning, split by phase
+                // (window sampling / simulation / rendering).
+                const n = this._costN;
+                console.log(`[let-it-snow] perf: ${n} ticks ` +
+                    `mean=${(this._costSum / n).toFixed(2)}ms ` +
+                    `max=${this._costMax.toFixed(2)}ms ` +
+                    `sample=${(this._sampleSum / n).toFixed(2)} ` +
+                    `sim=${(this._simSum / n).toFixed(2)} ` +
+                    `render=${(this._renderSum / n).toFixed(2)} ` +
+                    `budget=${this._appliedBudget}`);
                 this._costN = 0;
                 this._costSum = 0;
                 this._costMax = 0;
+                this._simSum = 0;
+                this._renderSum = 0;
+                this._sampleSum = 0;
             }
             const newBudget = this._budgetController.reportCost(costMs);
             if (newBudget !== this._appliedBudget) {
@@ -115,6 +130,7 @@ export default class LetItSnowExtension extends Extension {
     }
 
     _tick(dtMs) {
+        const sampleStart = GLib.get_monotonic_time();
         const { rects, velocities } = this._tracker.sample();
         const surfaces = buildSurfaces(rects);
 
@@ -152,6 +168,7 @@ export default class LetItSnowExtension extends Extension {
         for (const [id, v] of velocities)
             this._controller.applyWindowMotion(id, v);
 
+        this._lastSampleMs = (GLib.get_monotonic_time() - sampleStart) / 1000;
         this._controller.tick(dtMs ?? TICK_MS);
     }
 

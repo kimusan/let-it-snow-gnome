@@ -40,6 +40,10 @@ export class WeatherController {
         this._failures = 0;
         this._clearedWhileDisabled = false;
         this.failed = false;
+        // Per-tick phase costs (ms) for the perf journal line; coarse
+        // Date.now resolution is fine for millisecond-scale phases.
+        this.lastSimMs = 0;
+        this.lastRenderMs = 0;
     }
 
     _makeWind() {
@@ -255,6 +259,8 @@ export class WeatherController {
 
         this._wind.update(dtMs);
 
+        const simStart = Date.now();
+
         // Spawn from each non-paused monitor's rect.
         const type = s.type === 'rain' ? ParticleType.RAIN : ParticleType.SNOW;
         const rate = INTENSITY_SPAWNS_PER_SEC[s.intensity] || INTENSITY_SPAWNS_PER_SEC.medium;
@@ -317,8 +323,10 @@ export class WeatherController {
             for (const e of events)
                 this.onFreeEvent(e, entry);
         }
+        this.lastSimMs = Date.now() - simStart;
 
         // Draw phase.
+        const renderStart = Date.now();
         const surfaceMap = new Map();
         for (const [id, entry] of this._profiles)
             surfaceMap.set(id, { rect: entry.surface, profile: entry.profile });
@@ -332,5 +340,6 @@ export class WeatherController {
             }
         }
         this._renderer.endFrame();
+        this.lastRenderMs = Date.now() - renderStart;
     }
 }
