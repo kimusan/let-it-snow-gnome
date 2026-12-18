@@ -27,6 +27,31 @@ Open with `gnome-extensions prefs let-it-snow@kim.schulz.dk`. Available:
 weather type (snow/rain), intensity, wind strength and direction mode,
 gusts, collection on windows, shake-off, and fullscreen pause behavior.
 
+## Live weather
+
+The Live weather group in preferences can drive the simulation with
+real conditions instead of the manual settings. The source is
+Open-Meteo (free, no account or API key); the location comes from
+automatic geolocation (GeoClue) or a city you search for once.
+
+How it behaves:
+
+- Live mode polls the weather service about every 15 minutes and maps
+  the report onto snow/rain, intensity and wind, including real gusts.
+- The master "Weather enabled" switch always wins: it stays your kill
+  switch, and live weather never turns anything back on past it.
+- Clear outside means a dry desktop (existing piles are preserved and
+  return when precipitation resumes).
+- Weather-defining rows in preferences go read-only in live mode; the
+  sky owns them. Your collection, corner-drape, shake-off and
+  fullscreen-pause settings always apply.
+- If the service cannot be reached, the last known weather keeps
+  running; if live mode never connected, your manual settings keep
+  running. Live mode never leaves the desktop without weather.
+- Automatic location needs GeoClue authorization, which shell
+  extensions usually do not have; if it silently fails, search for
+  your city once and it will be used from then on.
+
 ## Tests
 
 The simulation modules are pure JavaScript, tested without the shell:
