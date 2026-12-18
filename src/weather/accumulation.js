@@ -414,6 +414,45 @@ export class DepthProfile {
     }
 
     /**
+     * Remove up to maxAmount of snow mass total from the columns
+     * overlapping [x0, x1], proportionally to each column's mass,
+     * never below zero. Returns the mass actually removed (clamped
+     * by what is there); the caller re-adds it where it belongs.
+     * Coordinates are profile-local, same semantics as
+     * hasContentInRange. Runs on the gnome tick, never nested in
+     * step().
+     */
+    dig(x0, x1, maxAmount) {
+        if (!(x1 > x0) || !Number.isFinite(maxAmount) || maxAmount <= 0)
+            return 0;
+        const res = this.resolution;
+        const half = res / 2;
+        const cols = this._columns;
+        const n = this._n;
+        // First pass: total available mass in the range.
+        let available = 0;
+        const i0 = Math.max(0, Math.ceil((x0 + half - res) / res));
+        const i1 = Math.min(n - 1, Math.floor((x1 + half - 1e-9) / res));
+        for (let i = i0; i <= i1; i++) {
+            if (cols[i] > 0)
+                available += cols[i];
+        }
+        if (available <= 0)
+            return 0;
+        const scale = Math.min(1, maxAmount / available);
+        let moved = 0;
+        for (let i = i0; i <= i1; i++) {
+            if (cols[i] <= 0)
+                continue;
+            const part = cols[i] * scale;
+            cols[i] -= part;
+            moved += part;
+        }
+        this.isDirty = true;
+        return moved;
+    }
+
+    /**
      * Turn a fraction (0..1) of the profile into loose flakes carrying
      * the given impulse (window velocity), clamped to MAX_FLAKE_SPEED.
      * Flake y is profile-local: negative means above the edge line.
