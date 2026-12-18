@@ -22,6 +22,14 @@ function pickAction(snowing, random) {
         ? ACTIONS.indexOf('umbrella') : ACTIONS.indexOf('sleep');
 }
 
+function pickLoops(action, random) {
+    if (action === ACTIONS.indexOf('shovel'))
+        // Live-round tuning: a dig deserves a proper work stint
+        // (2-3.5s) instead of the blink of the other actions.
+        return 4 + Math.floor(random.next() * 4);
+    return 1 + Math.floor(random.next() * 3);
+}
+
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
         speedPxPerSec }) {
@@ -46,11 +54,11 @@ export class Gnome {
             visible: true, done: false };
     }
 
-    _walk(dtMs, target) {
+    _walk(dtMs, target, speed) {
         const dir = Math.sign(target - this._x);
         if (dir !== 0)
             this._facing = dir;
-        const step = this._speed * dtMs / 1000;
+        const step = speed * dtMs / 1000;
         if (Math.abs(target - this._x) <= step) {
             this._x = target;
             return true;
@@ -91,10 +99,10 @@ export class Gnome {
                 this._state = 'leaving';
                 break;
             }
-            if (this._walk(dtMs, this._spot)) {
+            if (this._walk(dtMs, this._spot, this._speed)) {
                 this._state = 'acting';
                 this._action = pickAction(world.snowing, this._random);
-                this._loopsLeft = 1 + Math.floor(this._random.next() * 3);
+                this._loopsLeft = pickLoops(this._action, this._random);
                 this._loopFrame = 0;
                 this._frame = 0;
             }
@@ -115,13 +123,16 @@ export class Gnome {
                 }
                 // Weather may have flipped since the last loop.
                 this._action = pickAction(world.snowing, this._random);
+                this._loopsLeft = pickLoops(this._action, this._random);
             }
             break;
         }
         case 'leaving': {
             const exitX = this._facing === 1
                 ? this._panelWidth + MARGIN : -MARGIN;
-            if (this._walk(dtMs, exitX))
+            // Scurry: twice the stroll speed, so a slower idle walk
+            // does not make departures drag (live-round tuning).
+            if (this._walk(dtMs, exitX, this._speed * 2))
                 this._state = 'gone';
             break;
         }

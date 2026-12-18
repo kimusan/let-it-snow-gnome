@@ -67,6 +67,28 @@ test('gnome walks off the far side and reports done', () => {
     ok(g._state === 'gone');
 });
 
+test('shovelling runs for more loops than the other actions', () => {
+    // First random 0.5 puts the spot at startX: immediate arrival.
+    // Next random 0 pins the loop count at its minimum.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    g.step(16, { active: false, snowing: true,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(g._action === ACTIONS.indexOf('shovel'));
+    ok(g._loopsLeft >= 4); // 4-7 half-second loops, not the 1-3 of the rest
+});
+
+test('leaving gnomes scurry: twice the stroll speed', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    g.step(16, { active: true, snowing: false,
+        masterEnabled: true, creaturesEnabled: true }); // entering -> leaving
+    const x0 = g.step(500, { active: true, snowing: false,
+        masterEnabled: true, creaturesEnabled: true }).x;
+    // 500ms at 2 * 60 px/s = 60 px.
+    equal(Math.round(x0), 560);
+});
+
 test('director sends no one before 60s idle and when master off', () => {
     const d = new GnomeDirector({ random: seqRandom(0) });
     let r = d.update(1000, { idleMs: 30000, active: false,

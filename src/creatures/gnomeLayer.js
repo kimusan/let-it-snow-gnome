@@ -22,7 +22,7 @@ const MAX_H = 70;
 // Feet line fallback when no dock is found: typical Ubuntu bottom
 // bar height.
 const FEET_FALLBACK_H = 48;
-const SPEED_PX_PER_SEC = 60;
+const SPEED_PX_PER_SEC = 44; // live-round tuning: was 60, too hurried
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
 const _MathRandom = {
