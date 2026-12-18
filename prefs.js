@@ -45,6 +45,13 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
             'Occasional stronger bursts from varying directions');
         windGroup.add(gustsRow);
 
+        // --- Panel ---
+        const panelGroup = new Adw.PreferencesGroup({ title: 'Panel' });
+        page.add(panelGroup);
+
+        panelGroup.add(this._switchRow(settings, 'show-panel-icon', 'Panel icon',
+            'Show a panel icon with the master switch, the current weather and preferences access'));
+
         // --- Interaction ---
         const interactGroup = new Adw.PreferencesGroup({ title: 'Interaction' });
         page.add(interactGroup);

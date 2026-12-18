@@ -9,6 +9,7 @@ import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
 import { BudgetController, SafeTicker } from './src/watchdog.js';
 import { LiveWeatherService } from './src/liveWeather.js';
+import { PanelIndicator } from './src/indicator.js';
 import { effectiveSnapshot } from './src/weather/weatherMap.js';
 
 const TICK_MS = 33; // ~30 fps
@@ -39,6 +40,13 @@ export default class LetItSnowExtension extends Extension {
         if (initialSnapshot.weatherSource === 'live')
             this._startLiveService();
 
+        this._indicator = new PanelIndicator({
+            settings: this._settings,
+            onToggleEnabled: state => this._settings.set_boolean('weather-enabled', state),
+            onOpenPreferences: () => this.openPreferences(),
+        });
+        this._indicator.setActive(initialSnapshot.enabled);
+
         this._tracker = new WindowTracker();
         this._tracker.start();
         this._lastSurfaceIds = new Set();
@@ -63,9 +71,10 @@ export default class LetItSnowExtension extends Extension {
             }
             if (key === 'watchdog-budget')
                 return;
-            // Status keys are written by the live service itself.
+            // Status keys are written by the live service itself; the
+            // indicator owns its own visibility.
             if (key === 'live-status' || key === 'live-last-success' ||
-                key === 'live-weather-code')
+                key === 'live-weather-code' || key === 'show-panel-icon')
                 return;
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {
@@ -253,13 +262,15 @@ export default class LetItSnowExtension extends Extension {
      * else applies the manual snapshot with the applied budget.
      */
     _applyCurrent() {
-        this._controller.applySettings(effectiveSnapshot({
+        const effective = effectiveSnapshot({
             manual: snapshot(this._settings),
             live: this._lastLiveFields,
             source: this._settings.get_string('weather-source'),
             masterEnabled: this._settings.get_boolean('weather-enabled'),
             budget: this._appliedBudget,
-        }));
+        });
+        this._controller.applySettings(effective);
+        this._indicator?.setActive(effective.enabled);
     }
 
     disable() {
@@ -278,6 +289,8 @@ export default class LetItSnowExtension extends Extension {
         this._safeTicker = null;
         this._budgetController = null;
         this._stopLiveService();
+        this._indicator?.destroy();
+        this._indicator = null;
         this._tracker?.stop();
         this._tracker = null;
         this._controller = null;
