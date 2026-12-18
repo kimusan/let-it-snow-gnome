@@ -51,3 +51,21 @@ export function titleText({ source, liveStatus = '', type = 'snow', intensity = 
         return 'Clear sky — desktop dry';
     return cased;
 }
+
+/**
+ * The prefs Status row. Gated on the source: a live-status string
+ * survives leaving live mode (nothing clears it), so in manual mode
+ * the row must not render it - it would be stale weather with a
+ * ticking age next to a Manual combo. In live mode the status shows
+ * with its age in minutes when a poll has succeeded.
+ */
+export function statusRowText({ source, status = '', lastSuccess = 0, nowSec }) {
+    if (source !== 'live' || status === '')
+        return 'Not in live mode';
+    const text = status.replace(/^Live: /, '');
+    if (lastSuccess > 0) {
+        const min = Math.max(0, Math.round((nowSec - lastSuccess) / 60));
+        return `${text} - updated ${min} min ago`;
+    }
+    return text;
+}

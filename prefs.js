@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import { geocodeCity } from './src/liveWeather.js';
+import { statusRowText } from './src/weather/display.js';
 
 export default class LetItSnowPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -149,17 +150,16 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         statusRow.add_suffix(statusLabel);
         liveGroup.add(statusRow);
         const updateStatus = () => {
-            const text = settings.get_string('live-status') || 'Not in live mode';
-            const last = settings.get_int64('live-last-success');
-            if (last > 0) {
-                const min = Math.max(0, Math.round((Date.now() / 1000 - last) / 60));
-                statusLabel.label = `${text} - updated ${min} min ago`;
-            } else {
-                statusLabel.label = text;
-            }
+            statusLabel.label = statusRowText({
+                source: settings.get_string('weather-source'),
+                status: settings.get_string('live-status'),
+                lastSuccess: settings.get_int64('live-last-success'),
+                nowSec: Math.floor(Date.now() / 1000),
+            });
         };
         settings.connect('changed::live-status', updateStatus);
         settings.connect('changed::live-last-success', updateStatus);
+        settings.connect('changed::weather-source', updateStatus);
         updateStatus();
         const statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 60, () => {
             updateStatus();
