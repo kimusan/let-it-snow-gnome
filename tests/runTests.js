@@ -10,6 +10,7 @@ import './testWater.js';
 import './testShakeoff.js';
 import './testController.js';
 import './testRenderer.js';
+import './testWeatherMap.js';
 import './testWatchdog.js';
 
 const result = runAll();
