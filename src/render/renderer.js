@@ -58,6 +58,7 @@ export class NullRenderer {
 
     drawProfile(id, profile) {
         this.profiles.set(id, profile);
+        this.drawProfileCount = (this.drawProfileCount || 0) + 1;
     }
 
     endFrame() {

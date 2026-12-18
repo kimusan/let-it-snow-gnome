@@ -72,6 +72,12 @@ export class ClutterRenderer {
         this._particleActors = [];
         this._profileAreas = new Map(); // id -> {area, profile, monitor}
         this._pilesVisible = true;
+        // Monitor bounds cached once per frame in plain JS: reading
+        // actor geometry through GObject cost several FFI calls per
+        // particle in _monitorAt, which kept the render phase above
+        // the watchdog's recovery bar during normal use.
+        this._bounds = [];
+        this._boundsByIndex = [];
         try {
             this._snowTex = makeBlobImage(SNOW_TEX, 1, 1, 1);
             this._rainTex = makeStreakImage(RAIN_TEX_W, RAIN_TEX_H);
@@ -83,10 +89,11 @@ export class ClutterRenderer {
     }
 
     _monitorAt(x, y) {
-        for (const [index, actor] of this._stage.monitorActors) {
-            if (x >= actor.x && x <= actor.x + actor.width &&
-                y >= actor.y && y <= actor.y + actor.height)
-                return index;
+        const bounds = this._bounds;
+        for (let i = 0; i < bounds.length; i++) {
+            const b = bounds[i];
+            if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)
+                return b.index;
         }
         return -1;
     }
@@ -114,6 +121,10 @@ export class ClutterRenderer {
                 height: SNOW_TEX,
             });
             actor._letItSnowMonitor = 0;
+            actor._letItSnowType = null;
+            actor._lisVisible = false;
+            actor._lisHalfW = SNOW_TEX / 2;
+            actor._lisHalfH = SNOW_TEX / 2;
             const first = this._monitorActor(0);
             if (first)
                 first.add_child(actor);
@@ -123,6 +134,22 @@ export class ClutterRenderer {
     }
 
     beginFrame() {
+        // Refresh the cached monitor bounds: a handful of FFI reads per
+        // frame instead of several per particle.
+        this._bounds.length = 0;
+        this._boundsByIndex.length = 0;
+        for (const [index, actor] of this._stage.monitorActors) {
+            const b = {
+                index,
+                actor,
+                x: actor.x,
+                y: actor.y,
+                w: actor.width,
+                h: actor.height,
+            };
+            this._bounds.push(b);
+            this._boundsByIndex[index] = b;
+        }
     }
 
     drawParticles(particles) {
@@ -133,36 +160,58 @@ export class ClutterRenderer {
             const actor = this._ensureParticleActor(i);
             const monitor = this._monitorAt(p.x, p.y);
             if (monitor === -1) {
-                actor.visible = false;
+                if (actor._lisVisible) {
+                    actor.visible = false;
+                    actor._lisVisible = false;
+                }
             } else {
                 if (actor._letItSnowMonitor !== monitor) {
-                    const parent = this._monitorActor(monitor);
+                    const parent = this._boundsByIndex[monitor]?.actor;
                     if (parent) {
                         parent.add_child(actor);
                         actor._letItSnowMonitor = monitor;
                     }
                 }
-                const ma = this._monitorActor(actor._letItSnowMonitor);
+                const mb = this._boundsByIndex[actor._letItSnowMonitor];
                 if (actor._letItSnowType !== p.type) {
                     this._applyParticleLook(actor, p.type);
                     actor._letItSnowType = p.type;
                     if (p.type === ParticleType.RAIN) {
                         actor.set_size(RAIN_TEX_W, RAIN_TEX_H);
+                        actor._lisHalfW = RAIN_TEX_W / 2;
+                        actor._lisHalfH = RAIN_TEX_H / 2;
                     } else {
                         actor.set_size(SNOW_TEX, SNOW_TEX);
+                        actor._lisHalfW = SNOW_TEX / 2;
+                        actor._lisHalfH = SNOW_TEX / 2;
                     }
                 }
-                actor.set_position(
-                    p.x - ma.x - actor.width / 2,
-                    p.y - ma.y - actor.height / 2
+                // Exactly one FFI call per particle per tick. Every
+                // GObject property read or write costs ~10us through
+                // GJS, and at 30fps x N particles that dominated the
+                // render phase (journal: 2.4ms for ~50 particles); the
+                // sizes come from JS constants, visibility from a JS
+                // shadow, so only the translation goes through FFI.
+                actor.set_translation(
+                    Math.round(p.x - mb.x - actor._lisHalfW),
+                    Math.round(p.y - mb.y - actor._lisHalfH),
+                    0
                 );
-                actor.visible = true;
+                if (!actor._lisVisible) {
+                    actor.visible = true;
+                    actor._lisVisible = true;
+                }
             }
             i++;
         }
         // Hide the rest of the pool.
-        for (; i < this._particleActors.length; i++)
-            this._particleActors[i].visible = false;
+        for (; i < this._particleActors.length; i++) {
+            const actor = this._particleActors[i];
+            if (actor._lisVisible) {
+                actor.visible = false;
+                actor._lisVisible = false;
+            }
+        }
     }
 
     syncSurfaces(surfaceMap) {

@@ -15,6 +15,11 @@ const WATER_PER_DROP = 0.4;
 // Upper bound on one tick's dt: suspend/resume must not explode the
 // simulation; longer gaps simply lose time.
 const MAX_TICK_MS = 250;
+// Pile overlays repaint at most this often (ms). Piles evolve slowly
+// (one landing adds a pixel), but a landing marks the profile dirty
+// every tick - and a wide pile's Cairo repaint was most of the render
+// phase. 10Hz is visually identical for snow creep.
+const PROFILE_REDRAW_MS = 100;
 // Failures tolerated before the effect disables itself.
 const MAX_FAILURES = 3;
 
@@ -40,6 +45,10 @@ export class WeatherController {
         this._failures = 0;
         this._clearedWhileDisabled = false;
         this.failed = false;
+        // Simulation clock (ms) accumulated from tick dt - pile redraw
+        // throttling keys off it, keeping tests deterministic and
+        // suspend gaps harmless.
+        this._clockMs = 0;
         // Per-tick phase costs (ms) for the perf journal line; coarse
         // Date.now resolution is fine for millisecond-scale phases.
         this.lastSimMs = 0;
@@ -120,6 +129,8 @@ export class WeatherController {
                     surface: s,
                     profile: new DepthProfile({ width: s.w }),
                     covered: s.covered || [],
+                    // -Infinity: the first dirty pile draws immediately.
+                    lastDrawMs: -Infinity,
                 });
             }
         }
@@ -224,6 +235,7 @@ export class WeatherController {
         const dtMs = Math.min(dtMsRaw, MAX_TICK_MS);
         const dt = dtMs / 1000;
         const s = this._settings;
+        this._clockMs += dtMs;
 
         // Weather disabled: clear once, render nothing. Piles stay in
         // the profiles and redraw when the weather is re-enabled.
@@ -339,8 +351,11 @@ export class WeatherController {
         this._renderer.drawParticles(this._particles.particles);
         for (const [id, entry] of this._profiles) {
             if (entry.profile.isDirty) {
-                this._renderer.drawProfile(id, entry.profile);
-                entry.profile.clearDirty();
+                if (this._clockMs - (entry.lastDrawMs ?? 0) >= PROFILE_REDRAW_MS) {
+                    this._renderer.drawProfile(id, entry.profile);
+                    entry.profile.clearDirty();
+                    entry.lastDrawMs = this._clockMs;
+                }
             }
         }
         this._renderer.endFrame();

@@ -3,8 +3,11 @@
 
 // Frame-cost budget (ms) - sustained cost above this shrinks the budget.
 const COST_LIMIT_MS = 3;
-// Cost below which recovery is considered (ms).
-const RECOVER_MS = 1.5;
+// Recovery bar: EMA below this grows the budget. Sits inside the
+// normal-use band (journal: ~2.0-3.0ms) with hysteresis below the
+// shrink limit, so the budget recovers whenever the desktop is merely
+// busy - not only when the machine is near-idle.
+const RECOVER_MS = 2.5;
 // Consecutive breach/recovery reports needed to act.
 const SHRINK_AFTER = 2;
 const RECOVER_AFTER = 10;

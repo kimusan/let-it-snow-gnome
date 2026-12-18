@@ -189,6 +189,24 @@ test('overview freezes occlusion scraping', () => {
         'scraping resumes once the overview closes');
 });
 
+test('pile repaints are throttled while snow lands every tick', () => {
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    // Build a pile first (slow ticks, long fall distance).
+    for (let i = 0; i < 60; i++)
+        controller.tick(250);
+    ok(renderer.profiles.get('win1').totalSnow() > 0, 'pile exists');
+    // 3 more seconds at 30fps: snow keeps landing, the pile is dirty
+    // every tick. A naive renderer repaints ~90 times; the 100ms
+    // throttle caps the draws near 30.
+    const before = renderer.drawProfileCount;
+    for (let i = 0; i < 90; i++)
+        controller.tick(33);
+    const draws = renderer.drawProfileCount - before;
+    ok(draws > 0, 'pile was drawn at least once');
+    ok(draws <= 40, `pile repaints throttled to ~10Hz, got ${draws}`);
+});
+
 test('weather-enabled false clears and freezes the weather', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);

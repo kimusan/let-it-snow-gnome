@@ -28,6 +28,20 @@ test('budget recovers slowly and never overshoots', () => {
     ok(bc.budget <= 400, `recovery never overshoots the pre-shrink level, got ${bc.budget}`);
 });
 
+test('budget recovers during normal use, not only near-idle', () => {
+    // Journal reality check: active desktop use runs the tick at
+    // ~2.0-3.0ms - below the 3ms shrink limit. The recovery bar must
+    // sit inside that band (with hysteresis below the limit), or the
+    // budget parks at its floor whenever the user is doing anything.
+    const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
+    for (let i = 0; i < 10; i++)
+        bc.reportCost(8);
+    ok(bc.budget < 400, 'budget did shrink');
+    for (let i = 0; i < 60; i++)
+        bc.reportCost(2.2); // normal use: not breaching, not near-idle
+    ok(bc.budget > 50, `budget recovers during normal use, got ${bc.budget}`);
+});
+
 test('budget respects min and max', () => {
     const bc = new BudgetController({ initial: 400, min: 50, max: 2000 });
     for (let i = 0; i < 200; i++)
