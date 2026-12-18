@@ -8,6 +8,8 @@ import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
 import { ClutterRenderer } from './src/render/clutterRenderer.js';
 import { BudgetController, SafeTicker } from './src/watchdog.js';
+import { LiveWeatherService } from './src/liveWeather.js';
+import { mergeLiveSnapshot } from './src/weather/weatherMap.js';
 
 const TICK_MS = 33; // ~30 fps
 
@@ -28,6 +30,14 @@ export default class LetItSnowExtension extends Extension {
             spawnRects,
         });
         this._appliedBudget = initialSnapshot.budget;
+        // Live weather: the service reports mapped conditions; the
+        // extension owns the merge (manual snapshot + master switch +
+        // applied budget). Null until the first successful poll, and
+        // manual settings keep running until then.
+        this._lastLiveFields = null;
+        this._liveService = null;
+        if (initialSnapshot.weatherSource === 'live')
+            this._startLiveService();
 
         this._tracker = new WindowTracker();
         this._tracker.start();
@@ -53,6 +63,33 @@ export default class LetItSnowExtension extends Extension {
             }
             if (key === 'watchdog-budget')
                 return;
+            // Status keys are written by the live service itself.
+            if (key === 'live-status' || key === 'live-last-success')
+                return;
+            if (key === 'weather-source') {
+                if (settings.get_string('weather-source') === 'live') {
+                    this._startLiveService();
+                    // The first poll applies live settings; until
+                    // then the manual ones keep running.
+                    return;
+                }
+                this._stopLiveService();
+                // Fall through: leaving live mode applies the manual
+                // snapshot immediately.
+            } else if (key.startsWith('location-')) {
+                // A new city or mode change must re-resolve; restart
+                // the poller if live mode is active.
+                if (settings.get_string('weather-source') === 'live')
+                    this._startLiveService();
+                return;
+            }
+            if (this._lastLiveFields && settings.get_string('weather-source') === 'live') {
+                // Live mode with a report in hand: user-owned edits
+                // (or the master switch) re-apply the merged snapshot
+                // so the weather never reverts to manual fields.
+                this._applyLive();
+                return;
+            }
             this._controller.applySettings({
                 ...snapshot(settings),
                 budget: this._appliedBudget,
@@ -194,6 +231,41 @@ export default class LetItSnowExtension extends Extension {
             this._controller.setPaused(i, paused[i]);
     }
 
+    _startLiveService() {
+        this._stopLiveService();
+        this._liveService = new LiveWeatherService({
+            settings: this._settings,
+            onLiveReport: liveFields => {
+                this._lastLiveFields = liveFields;
+                this._applyLive();
+            },
+        });
+        this._liveService.start();
+    }
+
+    _stopLiveService() {
+        this._liveService?.stop();
+        this._liveService = null;
+        this._lastLiveFields = null;
+    }
+
+    /**
+     * Merge the last live report with the manual settings under the
+     * master switch and apply. The master switch is the kill switch:
+     * enabled = masterSwitch && live-precipitating, so flipping it
+     * off always wins until flipped back.
+     */
+    _applyLive() {
+        if (!this._lastLiveFields)
+            return;
+        this._controller.applySettings(mergeLiveSnapshot({
+            manual: snapshot(this._settings),
+            live: this._lastLiveFields,
+            masterEnabled: this._settings.get_boolean('weather-enabled'),
+            budget: this._appliedBudget,
+        }));
+    }
+
     disable() {
         if (this._timer) {
             GLib.source_remove(this._timer);
@@ -209,6 +281,7 @@ export default class LetItSnowExtension extends Extension {
         }
         this._safeTicker = null;
         this._budgetController = null;
+        this._stopLiveService();
         this._tracker?.stop();
         this._tracker = null;
         this._controller = null;

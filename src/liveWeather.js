@@ -5,6 +5,7 @@
 import Soup from 'gi://Soup?version=3.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import { mapReport } from './weather/weatherMap.js';
 
 Gio._promisify(Soup.Session.prototype, 'send_and_read_async', 'send_and_read_finish');
 Gio._promisify(Gio.DBusProxy.prototype, 'call', 'call_finish');
@@ -71,6 +72,157 @@ export async function geocodeCity(query, cancellable = null) {
         lat: r.latitude,
         lon: r.longitude,
     }));
+}
+
+// --- Live weather poller ---
+
+const POLL_SECONDS = 900; // ~15 minutes
+// Used only for the human-readable status line.
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+function compassOf(deg) {
+    return COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+}
+
+/**
+ * Polls Open-Meteo for current conditions and reports the mapped
+ * live fields to the extension. Owns location resolution (GeoClue
+ * once on start, or the stored city), the poll timer, status
+ * strings for the prefs process, and one journal diagnostic line
+ * per poll. The extension owns the merge - this service never
+ * touches the controller or the manual weather fields.
+ *
+ * Failure discipline: a failed fetch calls nothing (the extension
+ * keeps its last applied state); before the first success,
+ * onLiveReport never fires at all, so manual settings keep
+ * running. Every async completion is guarded by the cancellable
+ * (cancelled in stop()) and the _stopped flag - a completion after
+ * stop() is a no-op.
+ */
+export class LiveWeatherService {
+    constructor({ settings, onLiveReport }) {
+        this._settings = settings;
+        this._onLiveReport = onLiveReport;
+        this._cancellable = new Gio.Cancellable();
+        this._timer = 0;
+        this._stopped = true;
+        this._lat = null;
+        this._lon = null;
+    }
+
+    start() {
+        this.stop();
+        this._stopped = false;
+        this._cancellable = new Gio.Cancellable();
+        this._setStatus('Locating...');
+        this._resolveLocation()
+            .then(ok => {
+                if (this._stopped || !ok)
+                    return;
+                this._poll();
+                this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT,
+                    POLL_SECONDS, () => {
+                        if (this._stopped)
+                            return GLib.SOURCE_REMOVE;
+                        this._poll();
+                        return GLib.SOURCE_CONTINUE;
+                    });
+            })
+            .catch(e => this._fail('location', e));
+    }
+
+    stop() {
+        this._stopped = true;
+        if (this._timer) {
+            GLib.source_remove(this._timer);
+            this._timer = 0;
+        }
+        try {
+            this._cancellable.cancel();
+        } catch (e) {
+            // already cancelled
+        }
+    }
+
+    async _resolveLocation() {
+        const s = this._settings;
+        if (s.get_string('location-mode') === 'manual') {
+            const lat = s.get_double('location-lat');
+            const lon = s.get_double('location-lon');
+            if (lat !== 0 || lon !== 0) {
+                this._lat = lat;
+                this._lon = lon;
+                return true;
+            }
+            this._setStatus('Live: no location set - search a city in preferences');
+            return false;
+        }
+        const located = await locateOnce({ cancellable: this._cancellable });
+        if (this._stopped)
+            return false;
+        if (located) {
+            this._lat = located.lat;
+            this._lon = located.lon;
+            return true;
+        }
+        // Auto failed (absent, refused, or the silent hang) - a
+        // previously searched city is the fallback.
+        const lat = s.get_double('location-lat');
+        const lon = s.get_double('location-lon');
+        if (lat !== 0 || lon !== 0) {
+            this._lat = lat;
+            this._lon = lon;
+            this._setStatus('Live: locating failed - using the saved city');
+            return true;
+        }
+        this._setStatus('Live: locating failed - search a city in preferences');
+        return false;
+    }
+
+    async _poll() {
+        let report;
+        try {
+            report = await fetchCurrentConditions({
+                lat: this._lat,
+                lon: this._lon,
+                cancellable: this._cancellable,
+            });
+        } catch (e) {
+            this._fail('fetch', e);
+            return;
+        }
+        if (this._stopped)
+            return;
+        const live = mapReport(report);
+        this._settings.set_int64('live-last-success', Math.floor(Date.now() / 1000));
+        this._setStatus(live.precipitating
+            ? `Live: ${live.intensity} ${live.type}, ` +
+              `${Math.round(report.windspeed)} km/h ${compassOf(live.windDirection)}`
+            : 'Live: clear outside');
+        console.log(`[let-it-snow] live: code=${report.weathercode} ` +
+            `precip=${report.precipitation} snow=${report.snowfall} ` +
+            `wind=${report.windspeed}/${report.windgusts}@${report.winddirection} ` +
+            `-> ${live.precipitating ? `${live.type}/${live.intensity}` : 'dry'} ` +
+            `strength=${live.windStrength} dir=${live.windDirection} gusts=${live.gusts}`);
+        this._onLiveReport(live);
+    }
+
+    _fail(stage, e) {
+        if (this._stopped)
+            return;
+        this._setStatus(stage === 'fetch'
+            ? 'Live: fetch failed - using last known weather'
+            : 'Live: location failed - check the city setting');
+        console.warn(`[let-it-snow] live: ${stage} failed: ${e}`);
+    }
+
+    _setStatus(text) {
+        try {
+            this._settings.set_string('live-status', text);
+        } catch (e) {
+            // settings gone during teardown
+        }
+    }
 }
 
 // --- GeoClue one-shot location ---
