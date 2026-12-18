@@ -138,8 +138,11 @@ export default class LetItSnowExtension extends Extension {
         // (per-monitor default; global/never via settings).
         this._applyPause(rects);
 
-        // Pile profiles keep their geometry while windows are thumbnails.
+        // Pile profiles keep their geometry while windows are thumbnails,
+        // and the pile overlays hide for the duration: thumbnails get no
+        // snow ledges; everything reappears when the overview fully closes.
         this._controller.setOverviewVisible(Main.overview.visible);
+        this._renderer.setPilesVisible(!Main.overview.visible);
 
         // Surface set changes: drop piles of vanished windows as flakes.
         const nextIds = new Set(surfaces.map(s => s.id));

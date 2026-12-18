@@ -10,6 +10,10 @@
 //                                           reconcile actors to this set
 //   drawProfile(id, profile)              - profile changed, redraw it
 //   endFrame()                            - end of the draw phase
+//   setPilesVisible(visible)              - hide/show pile overlays
+//                                           (overview: piles are hidden
+//                                           while windows are
+//                                           thumbnails, restored after)
 //   clear()                               - remove everything (disable /
 //                                           self-disable)
 //
@@ -23,7 +27,12 @@ export class NullRenderer {
         this.endCount = 0;
         this.clearCount = 0;
         this.particleCount = 0;
+        this.pilesVisible = true;
         this.throwInDraw = false;
+    }
+
+    setPilesVisible(visible) {
+        this.pilesVisible = !!visible;
     }
 
     beginFrame() {

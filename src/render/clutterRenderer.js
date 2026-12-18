@@ -71,6 +71,7 @@ export class ClutterRenderer {
         this._stage = stage;
         this._particleActors = [];
         this._profileAreas = new Map(); // id -> {area, profile, monitor}
+        this._pilesVisible = true;
         try {
             this._snowTex = makeBlobImage(SNOW_TEX, 1, 1, 1);
             this._rainTex = makeStreakImage(RAIN_TEX_W, RAIN_TEX_H);
@@ -180,6 +181,7 @@ export class ClutterRenderer {
                     height: PROFILE_MAX_DEPTH,
                 });
                 entry = { area, profile: null, monitor };
+                area.visible = this._pilesVisible;
                 // GNOME 46 St: the repaint signal carries no parameters;
                 // the Cairo context comes from get_context().
                 area.connect('repaint', a => this._drawProfileCairo(a, entry));
@@ -199,6 +201,22 @@ export class ClutterRenderer {
             if (!seen.has(id)) {
                 entry.area.destroy();
                 this._profileAreas.delete(id);
+            }
+        }
+    }
+
+    /**
+     * Hide or show all pile overlays. Piles are hidden while the
+     * overview is up (window thumbnails get no snow ledges) and
+     * restored when it has fully closed. Particles keep falling.
+     */
+    setPilesVisible(visible) {
+        this._pilesVisible = !!visible;
+        for (const [, entry] of this._profileAreas) {
+            try {
+                entry.area.visible = this._pilesVisible;
+            } catch (e) {
+                // an area destroyed mid-iteration is simply gone
             }
         }
     }
