@@ -31,6 +31,11 @@ const MIN_LAND_W = 120;
 // because snow only piles on the dock surface itself, which is a
 // landable surface in its own right.
 const PANEL_ID = '__panel';
+// The dash actor can be transiently unreachable for a tick or two
+// (snapshot flaps); a visible panel must not let gnomes fall
+// through it during one. The last seen dock top is trusted this
+// long.
+const DOCK_CACHE_MS = 1500;
 // Arrival drop bias: drop within +-150px of the pile's peak.
 const DROP_BIAS_PX = 150;
 // Toss: flakes per event and their launch velocities (px/s);
@@ -92,6 +97,10 @@ export class GnomeLayer {
         this._journalAcc = 0;
         this._journalCostUs = 0;
         this._journalTicks = 0;
+        // Last seen dock top edge (global y) and when; see
+        // _dockLine.
+        this._dockTopY = 0;
+        this._dockTopUs = 0;
     }
 
     enable() {
@@ -348,6 +357,25 @@ export class GnomeLayer {
         return null;
     }
 
+    /**
+     * Global y of the dock's top edge, live or very recently
+     * seen. Deliberately ignores the dock's exposed flag: a
+     * full-height window under a full-width dock marks the edge
+     * covered (rightly - snow cannot pile there), but the panel
+     * is still visibly there and must still catch gnomes.
+     */
+    _dockLine(snapshot) {
+        const dock = this._dockSurface(snapshot);
+        if (dock) {
+            this._dockTopY = dock.y;
+            this._dockTopUs = GLib.get_monotonic_time();
+            return dock.y;
+        }
+        if (GLib.get_monotonic_time() - this._dockTopUs < DOCK_CACHE_MS)
+            return this._dockTopY;
+        return null;
+    }
+
     /** Bare full-width panel ground at the dock's top edge. */
     _panelGround(monW) {
         return {
@@ -442,12 +470,12 @@ export class GnomeLayer {
         if (g.id === PANEL_ID) {
             // The panel line follows the dock's top edge while a
             // dock exists; no dock, no panel - he drops.
-            const dock = this._dockSurface(snapshot);
-            if (!dock) {
+            const line = this._dockLine(snapshot);
+            if (line === null) {
                 brain.detached();
                 return;
             }
-            const top = dock.y - monY;
+            const top = line - monY;
             if (top !== g.landingY) {
                 g.landingY = top;
                 brain.setGround(g.ground, top);
@@ -480,16 +508,24 @@ export class GnomeLayer {
     }
 
     /**
-     * A falling gnome lands on the highest surface below his
-     * position once the descent reaches it (setGround during a
-     * fall IS the touchdown, so it must not fire early). The
-     * panel line - full monitor width at the dock's top edge -
-     * catches him anywhere else at that height, per the spec's
-     * "if nothing is below, he lands on the panel if it exists";
-     * the dock itself is narrower than the screen, so without it
-     * a fall outside the dock's x-range would sail past a visible
-     * panel off the bottom (live-round finding). No dock and no
-     * surface: past the monitor bottom, he is gone.
+     * A falling gnome lands on the highest surface whose top edge
+     * was below his fall START once the descent reaches it; the
+     * full-width panel line at the dock's top edge catches him
+     * anywhere else at that height. The start line and the
+     * surface he fell from are frozen on the fall's first tick.
+     *
+     * Eligibility must NOT be tested against his current
+     * position: the descent crosses a surface's top edge between
+     * ticks, so by the first tick where he has reached it, the
+     * edge is no longer strictly below him and the very scan that
+     * should land him skips it - the two conditions can never
+     * both hold. That dead landing check is why every gnome
+     * falling from a window passed through all surfaces and sailed
+     * past the panel (live finding). The surface he fell from is
+     * excluded by id for the whole fall: its top edge sits at his
+     * feet at the start and would otherwise catch him straight
+     * back (the cost: a window dragged below him mid-fall no
+     * longer re-catches him; the surfaces below it do).
      */
     _resolveFall(g, state, alive, monX, monY, monW, monH) {
         const brain = g.brain;
@@ -498,28 +534,30 @@ export class GnomeLayer {
                 brain.abort();
             return;
         }
+        if (g.fellFromId === undefined) {
+            g.fellFromId = g.id;
+            g.fallStartY = monY + brain.fallFromY;
+        }
         const snapshot = this._snapshot;
         const gx = monX + g.originX + state.x;
-        const gy = monY + state.airborneY;
         let best = null;
         let bestTop = Infinity;
         for (const s of snapshot.surfaces) {
             if (s.monitor !== this._monitor || !this._landable(s))
                 continue;
-            if (gx < s.x || gx > s.x + s.w)
+            if (s.id === g.fellFromId)
                 continue;
-            // Strictly below: his own former surface sits at his
-            // feet when the fall starts and must not re-catch him
-            // instantly (it may again if it is dragged below him).
-            if (s.y <= gy + 1)
+            if (s.y <= g.fallStartY + 1)
+                continue; // not below where the fall began
+            if (gx < s.x || gx > s.x + s.w)
                 continue;
             if (s.y < bestTop) {
                 bestTop = s.y;
                 best = s;
             }
         }
-        const dock = this._dockSurface(snapshot);
-        const panelTop = dock ? dock.y - monY : Infinity;
+        const dockLine = this._dockLine(snapshot);
+        const panelTop = dockLine === null ? Infinity : dockLine - monY;
         if (best && bestTop < panelTop) {
             const topLocal = best.y - monY;
             if (state.airborneY >= topLocal) {
@@ -532,22 +570,35 @@ export class GnomeLayer {
                     g.originX = best.x - monX;
                     g.landingY = topLocal;
                     g.lastW = best.w;
+                    g.fellFromId = undefined;
+                    g.fallStartY = 0;
                 }
             }
             return;
         }
-        if (dock && state.airborneY >= panelTop) {
-            const ground = this._panelGround(monW);
-            brain.setGround(ground, panelTop, gx - monX);
-            g.id = PANEL_ID;
-            g.ground = ground;
-            g.originX = 0;
-            g.landingY = panelTop;
-            g.lastW = monW;
+        if (panelTop !== Infinity) {
+            // Catches even a gnome flung loose below the dock's top
+            // edge (a window dragged down into the dock zone): the
+            // pop-up is at most the dock's own height and reads as
+            // landing on the panel.
+            if (state.airborneY >= panelTop) {
+                const ground = this._panelGround(monW);
+                brain.setGround(ground, panelTop, gx - monX);
+                g.id = PANEL_ID;
+                g.ground = ground;
+                g.originX = 0;
+                g.landingY = panelTop;
+                g.lastW = monW;
+                g.fellFromId = undefined;
+                g.fallStartY = 0;
+            }
             return;
         }
-        if (!dock && state.airborneY >= monH)
+        if (state.airborneY >= monH) {
+            console.log('[let-it-snow] gnomes: a fall found no surface and ' +
+                `no panel line below x=${Math.round(gx)} - gone`);
             brain.abort();
+        }
     }
 
     /** Shovel toss: 1-3 real flakes over his shoulder. */

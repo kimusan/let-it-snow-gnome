@@ -183,6 +183,7 @@ export class Gnome {
         if (this._state !== 'parachuting' && this._state !== 'falling')
             this._airY = this._feetY;
         this._state = 'falling';
+        this.fallFromY = this._airY;
         this._hanging = false;
         this._shakeAcc = 0;
     }
@@ -329,6 +330,7 @@ export class Gnome {
                     if (this._shakeAcc >= DISLODGE_MS) {
                         this._state = 'falling';
                         this._airY = this._feetY;
+                        this.fallFromY = this._airY;
                         this._airTime = 0;
                         this._hanging = false;
                         this._shakeAcc = 0;
@@ -419,6 +421,7 @@ export class Gnome {
                 if (this._walk(dtMs, this._stepOffTarget, this._speed * 2)) {
                     this._state = 'falling';
                     this._airY = this._feetY;
+                    this.fallFromY = this._airY;
                     this._airTime = 0;
                 }
                 break;

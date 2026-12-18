@@ -638,3 +638,45 @@ test('detaching an airborne gnome drops him from where he is', () => {
     ok(s.airborneY > 17 && s.airborneY < 60,
         `continues the descent (${s.airborneY})`);
 });
+
+test('every fall entry records the fall start line', () => {
+    const winGround = {
+        kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    // detached(): feet on the bare edge at 100.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    g.detached();
+    equal(g.fallFromY, 100);
+    // Dislodge: same feet position.
+    const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g2.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    g2.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 1300 });
+    g2.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 1300 });
+    equal(g2._state, 'falling');
+    equal(g2.fallFromY, 100);
+    // Step-off: feet at the edge he walked off.
+    const g3 = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 400, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    let fell = false;
+    for (let i = 0; i < 40 && !fell; i++) {
+        g3.step(125, { active: true, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        fell = g3._state === 'falling';
+    }
+    ok(fell);
+    equal(g3.fallFromY, 100);
+});
