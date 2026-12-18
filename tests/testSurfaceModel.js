@@ -1,5 +1,22 @@
 import { test, equal, ok } from './harness.js';
-import { buildSurfaces, SurfaceRegistry, pausedMonitors, isDesktopLayer } from '../src/weather/surfaceModel.js';
+import { buildSurfaces, SurfaceRegistry, pausedMonitors, isDesktopLayer, isEligibleWindow } from '../src/weather/surfaceModel.js';
+
+test('isEligibleWindow accepts normal and non-transient modal windows', () => {
+    // Meta.WindowType numbers (pure module, no gi import): NORMAL=0,
+    // MODAL_DIALOG=4.
+    equal(isEligibleWindow({ type: 0, transient: false, minimized: false }), true,
+        'normal toplevel accepted');
+    equal(isEligibleWindow({ type: 4, transient: false, minimized: false }), true,
+        'non-transient modal toplevel accepted (prefs dialog case)');
+    equal(isEligibleWindow({ type: 4, transient: true, minimized: false }), false,
+        'transient modal dialog rejected');
+    equal(isEligibleWindow({ type: 3, transient: false, minimized: false }), false,
+        'plain dialog rejected');
+    equal(isEligibleWindow({ type: 0, transient: true, minimized: false }), false,
+        'transient normal window rejected');
+    equal(isEligibleWindow({ type: 0, transient: false, minimized: true }), false,
+        'minimized window rejected');
+});
 
 test('isDesktopLayer detects DING windows on Wayland and X11', () => {
     // X11: DING sticks its maximized desktop window to all workspaces.

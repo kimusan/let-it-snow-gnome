@@ -58,6 +58,22 @@ export function buildSurfaces(rects) {
 }
 
 /**
+ * Window eligibility for snow surfaces. Accepts NORMAL toplevels and
+ * MODAL_DIALOG windows that are genuine toplevels (no transient
+ * parent, not minimized) - mutter classifies e.g. the extension-prefs
+ * Adw.PreferencesWindow as MODAL_DIALOG even though it is a real
+ * desktop window. Type numbers are Meta.WindowType values; the pure
+ * module cannot import gi.
+ */
+export function isEligibleWindow({ type, transient, minimized }) {
+    if (minimized)
+        return false;
+    if (transient)
+        return false;
+    return type === 0 || type === 4;
+}
+
+/**
  * Desktop-layer client discriminator. DING's desktop-icons window is a
  * NORMAL window forced to maximize; on X11 it is also stuck to all
  * workspaces, but on Wayland DING only maximizes it, so the app id

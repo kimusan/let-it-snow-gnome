@@ -1,6 +1,5 @@
-import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { isDesktopLayer } from './weather/surfaceModel.js';
+import { isDesktopLayer, isEligibleWindow } from './weather/surfaceModel.js';
 
 /**
  * Tracks real window and dock geometry and turns it into plain surface
@@ -26,6 +25,7 @@ export class WindowTracker {
         this._lastOverviewVisible = false;
         this._loggedWindowIds = new Set();
         this._loggedRejectedIds = new Set();
+        this._loggedInvalidIds = new Set();
     }
 
     start() {
@@ -91,6 +91,17 @@ export class WindowTracker {
         } else {
             ({ x, y, width: w, height: h } = win.get_frame_rect());
         }
+        // Wayland windows report NaN (DING at login) or 0x0 (mid-map)
+        // frame rects for a few samples; such geometry must never
+        // become a surface.
+        if (!Number.isFinite(x) || !Number.isFinite(y) ||
+            !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+            if (!this._loggedInvalidIds.has(win.get_id())) {
+                this._loggedInvalidIds.add(win.get_id());
+                console.log(`[let-it-snow] window skipped, invalid geometry: ${this._describe(win)}`);
+            }
+            return null;
+        }
         const rect = { x, y, width: w, height: h };
         const monitor = this._monitorIndexAt(
             rect.x + rect.width / 2,
@@ -134,12 +145,16 @@ export class WindowTracker {
         const rejected = [];
         for (const win of windows) {
             let reason = null;
-            if (win.get_window_type() !== Meta.WindowType.NORMAL)
-                reason = `type=${win.get_window_type()}`;
+            if (win.minimized)
+                reason = 'minimized';
             else if (win.get_transient_for() !== null)
                 reason = 'transient';
-            else if (win.minimized)
-                reason = 'minimized';
+            else if (!isEligibleWindow({
+                type: win.get_window_type(),
+                transient: false,
+                minimized: false,
+            }))
+                reason = `type=${win.get_window_type()}`;
             if (reason)
                 rejected.push({ win, reason });
             else
@@ -202,8 +217,11 @@ export class WindowTracker {
         const rects = [];
         const { eligible, rejected } = this._eligibleWindows();
         this._logRejected(rejected);
-        for (const win of eligible)
-            rects.push(this._windowRect(win));
+        for (const win of eligible) {
+            const r = this._windowRect(win);
+            if (r)
+                rects.push(r);
+        }
 
         const dock = this._dockRect();
         if (dock)
