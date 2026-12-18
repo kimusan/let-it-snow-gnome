@@ -79,3 +79,28 @@ export function mapReport(report) {
         gusts: gust - wind >= GUST_DELTA_KMH,
     };
 }
+
+/**
+ * Merge a live report with the manual settings under the master
+ * switch (user ruling: the switch is the kill switch - live never
+ * re-enables weather past it). Weather-defining fields come from the
+ * live report; user-owned fields (collection, drape, shake-off,
+ * fullscreen pause) survive from manual; the budget is the
+ * watchdog-applied value, exactly like the manual settings path.
+ *
+ * manual: full snapshot (src/settings.js snapshot() shape);
+ * live: mapReport result; masterEnabled: weather-enabled key.
+ */
+export function mergeLiveSnapshot({ manual, live, masterEnabled, budget }) {
+    return {
+        ...manual,
+        enabled: !!masterEnabled && live.precipitating,
+        type: live.type,
+        intensity: live.intensity,
+        windDirectionMode: 'fixed',
+        windStrength: live.windStrength,
+        windDirection: live.windDirection,
+        gusts: live.gusts,
+        budget,
+    };
+}

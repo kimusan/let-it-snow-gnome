@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { mapReport } from '../src/weather/weatherMap.js';
+import { mapReport, mergeLiveSnapshot } from '../src/weather/weatherMap.js';
 
 test('snow by snowfall rate picks type and intensity', () => {
     const r = mapReport({ weathercode: 73, snowfall: 3.0, precipitation: 3.0,
@@ -61,4 +61,53 @@ test('malformed report degrades to dry with finite output', () => {
         windgusts: -1 });
     equal(r2.precipitating, false);
     ok(Number.isFinite(r2.windStrength) && Number.isFinite(r2.windDirection));
+});
+
+// Fixture: the manual snapshot shape src/settings.js snapshot() returns.
+const MANUAL = {
+    enabled: true,
+    type: 'rain',
+    intensity: 'light',
+    windStrength: 0.2,
+    windDirectionMode: 'variable',
+    windDirection: 45,
+    gusts: false,
+    collectOnWindows: true,
+    cornerDrape: true,
+    shakeoff: true,
+    fullscreenPause: 'per-monitor',
+    budget: 400,
+};
+const LIVE_SNOW = mapReport({ weathercode: 73, snowfall: 3.0, precipitation: 3.0,
+    windspeed: 30, winddirection: 315, windgusts: 44 });
+const LIVE_DRY = mapReport({ weathercode: 0, precipitation: 0, snowfall: 0,
+    windspeed: 5, winddirection: 20, windgusts: 6 });
+
+test('master switch off stays off regardless of the report', () => {
+    const s = mergeLiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
+        masterEnabled: false, budget: 120 });
+    equal(s.enabled, false);
+});
+
+test('live weather drives the weather-defining fields', () => {
+    const s = mergeLiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
+        masterEnabled: true, budget: 120 });
+    equal(s.enabled, true);
+    equal(s.type, 'snow');
+    equal(s.intensity, 'heavy');
+    equal(s.windDirectionMode, 'fixed');
+    equal(s.windStrength, LIVE_SNOW.windStrength);
+    equal(s.windDirection, LIVE_SNOW.windDirection);
+    equal(s.gusts, LIVE_SNOW.gusts);
+});
+
+test('dry report disables weather but keeps user fields', () => {
+    const s = mergeLiveSnapshot({ manual: MANUAL, live: LIVE_DRY,
+        masterEnabled: true, budget: 120 });
+    equal(s.enabled, false);
+    equal(s.collectOnWindows, MANUAL.collectOnWindows);
+    equal(s.cornerDrape, MANUAL.cornerDrape);
+    equal(s.shakeoff, MANUAL.shakeoff);
+    equal(s.fullscreenPause, MANUAL.fullscreenPause);
+    equal(s.budget, 120);
 });
