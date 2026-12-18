@@ -370,3 +370,179 @@ test('peak tracker holds velocity spikes between consumptions', () => {
     equal(t.peakOf('w1'), 0);
     equal(t.peakOf('w2'), 0);
 });
+
+test('parachute descends with sway and lands at dropX', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 560,
+        ground: bareGround(1000), speedPxPerSec: 60 });
+    let landedSeen = 0;
+    let lastAirY = 0;
+    let swayed = false;
+    for (let i = 0; i < 60; i++) {
+        const s = g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        if (s.landed)
+            landedSeen++;
+        if (g._state === 'parachuting') {
+            ok(s.airborneY > lastAirY || i === 0, `descends (i=${i})`);
+            lastAirY = s.airborneY;
+            if (Math.abs(s.x - 400) > 0.5)
+                swayed = true;
+            ok(s.action === ACTIONS.indexOf('parachute'));
+        }
+        if (g._state === 'entering')
+            break;
+    }
+    equal(g._state, 'entering');
+    equal(landedSeen, 1);
+    equal(g._x, 400); // sway does not drift the ground position
+    ok(swayed, 'sway was applied while descending');
+});
+
+test('landing re-anchors onto a moved surface', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 560,
+        ground: bareGround(1000), speedPxPerSec: 60 });
+    for (let i = 0; i < 60 && g._state === 'parachuting'; i++)
+        g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+    // The window drifted while he was in the air; the glue
+    // re-anchors him onto its new geometry.
+    g.setGround(bareGround(800), 300);
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    // Already at his spot: he may start acting in the same tick.
+    ok(g._state === 'entering' || g._state === 'acting');
+    ok(s.y <= 300 && s.y >= 280, `feet at the new edge (y=${s.y})`);
+    ok(g._spot >= 80 && g._spot <= 720, `spot re-clamped (${g._spot})`);
+});
+
+test('surface velocity triggers the hang-on pose with hysteresis', () => {
+    const winGround = {
+        kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true,
+            surfaceVelocity: 0 });
+    ok(g._state === 'acting');
+    const calmAction = g._action;
+    let s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 450 });
+    ok(s.action === ACTIONS.indexOf('hang-on'), `hang-on (got ${s.action})`);
+    equal(s.frame, 0);
+    s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 320 });
+    ok(s.action === ACTIONS.indexOf('hang-on'), 'hysteresis holds');
+    s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 280 });
+    ok(s.action === calmAction, 'calm again');
+});
+
+test('hang-on pose ignores gentle panel motion', () => {
+    // fakeGround kind is 'panel': panel grounds never hang on.
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: fakeGround(1000, 0), landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    const s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 2000 });
+    ok(s.action !== ACTIONS.indexOf('hang-on'));
+});
+
+test('violent sustained shake dislodges the gnome', () => {
+    const winGround = {
+        kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    // 1300 px/s for 250ms: two full ticks plus change.
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 1300 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 1300 });
+    ok(g._state === 'falling', `dislodged (state=${g._state})`);
+    // The glue resolves the surface below and re-anchors; the
+    // user is active (a violent shake), so he leaves.
+    g.setGround(bareGround(1000), 1100);
+    const s = g.step(125, { active: true, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(s.landed);
+    ok(g._state === 'leaving', `leaves after dislodge (state=${g._state})`);
+});
+
+test('detached from a vanishing surface falls without crashing', () => {
+    const winGround = {
+        kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    g.detached();
+    equal(g._state, 'falling');
+    let crashed = false;
+    let s = null;
+    try {
+        for (let i = 0; i < 10; i++)
+            s = g.step(125, { active: false, snowing: false,
+                masterEnabled: true, creaturesEnabled: true });
+    } catch (e) {
+        crashed = true;
+    }
+    ok(!crashed);
+    ok(s.airborneY > 100, `descends (airborneY=${s.airborneY})`);
+    // Landing on the panel below, user still idle: he continues.
+    g.setGround(bareGround(1000), 1100);
+    s = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(s.landed);
+    // Grounded and already at his spot: acting is fine, the point
+    // is he is back on a surface and continuing the visit.
+    ok(g._state === 'entering' || g._state === 'acting',
+        `grounded again (state=${g._state})`);
+});
+
+test('leaving a window steps off the nearer edge and falls', () => {
+    const winGround = {
+        kind: 'window', width: 500,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 400, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    // Active immediately: entering -> leaving -> stepOff to the
+    // nearer edge (500, 100px away, not 0 which is 400px away).
+    let reachedFalling = false;
+    for (let i = 0; i < 40 && !reachedFalling; i++) {
+        const s = g.step(125, { active: true, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        if (g._state === 'falling') {
+            reachedFalling = true;
+            ok(typeof s.airborneY === 'number');
+        }
+    }
+    ok(reachedFalling, `never fell (state=${g._state}, x=${g._x})`);
+    equal(g._x, 500); // stepped off the window edge itself
+});

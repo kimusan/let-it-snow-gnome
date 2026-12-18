@@ -30,6 +30,17 @@ const RELOCATE_RANGE = 200;
 // reads as walking, not teleporting.
 export const FEET_MAX_STEP_PX = 20;
 
+// Parachute descent (px/s) and sway amplitude/period.
+const DESCENT_PX_PER_SEC = 140;
+const SWAY_AMPLITUDE_PX = 18;
+const SWAY_RATE = 1.6;
+// Hang-on: pose shows from this window speed, releases below
+// this (hysteresis); dislodge above this speed held this long.
+const HANGON_V = 400;
+const HANGON_RELEASE_V = 300;
+const DISLODGE_V = 1200;
+const DISLODGE_MS = 250;
+
 function pickAction(snowing, groundHasSnow, random) {
     // Shovel needs snow in the sky AND on the ground: mime-digging
     // a bare panel is worse than napping (v1.3 ruling).
@@ -51,7 +62,8 @@ function pickLoops(action, random) {
 
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
-        ground, landingY = 0, speedPxPerSec }) {
+        ground, landingY = 0, speedPxPerSec,
+        airborne = false, dropX = 0, dropFromY = 0 }) {
         this.personality = personality;
         this._random = random;
         this._facing = facing;
@@ -67,11 +79,6 @@ export class Gnome {
         };
         this._landingY = landingY;
         this._speed = speedPxPerSec;
-        this._state = 'entering';
-        this._x = startX;
-        // Acting spot: anywhere with margin from both edges.
-        this._spot = MARGIN +
-            random.next() * Math.max(0, this._ground.width - 2 * MARGIN);
         this._frame = 0;
         this._frameAcc = 0;
         this._action = null; // chosen on arrival
@@ -84,19 +91,66 @@ export class Gnome {
         this._relocateTo = null;
         // Feet: stage y, smoothed toward the pile surface.
         this._feetY = landingY;
+        // Airborne: parachute descent, sway clock and landing
+        // resolution. Touchdown on a mid-visit fall is glue-driven
+        // (only the glue knows what is below); arrival descents
+        // self-land at the landingY they were spawned with.
+        this._airY = dropFromY;
+        this._airTime = 0;
+        this._pendingLanding = false;
+        this._hanging = false;
+        this._shakeAcc = 0;
+        this._stepOffTarget = null;
+        if (airborne) {
+            this._state = 'parachuting';
+            this._x = dropX;
+            this._spot = Math.min(Math.max(dropX, MARGIN),
+                Math.max(MARGIN, this._ground.width - MARGIN));
+        } else {
+            this._state = 'entering';
+            this._x = startX;
+            // Acting spot: anywhere with margin from both edges.
+            this._spot = MARGIN +
+                random.next() * Math.max(0, this._ground.width - 2 * MARGIN);
+        }
         // Reused per-step result: no per-step allocations.
-        this._out = { x: 0, y: 0, facing: 1, action: 0, frame: 0,
-            visible: true, done: false, toss: 0 };
+        this._out = { x: 0, y: 0, airborneY: 0, facing: 1, action: 0,
+            frame: 0, visible: true, done: false, toss: 0,
+            landed: false };
     }
 
     /** Glue re-anchors the gnome when its surface moves or a
-     * landing resolves to a new surface. */
+     * landing resolves to a new surface. While airborne, this IS
+     * the touchdown: the next step reports landed and resumes. */
     setGround(ground, landingY) {
         this._ground = ground;
         this._landingY = landingY;
         this._spot = Math.min(Math.max(this._spot, MARGIN),
             Math.max(MARGIN, ground.width - MARGIN));
         this._x = Math.min(Math.max(this._x, 0), ground.width);
+        if (this._state === 'parachuting' || this._state === 'falling') {
+            this._pendingLanding = true;
+            this._airY = landingY;
+            this._feetY = landingY - ground.heightAt(this._x);
+        } else {
+            // The surface itself moved (window dragged): the feet
+            // snap with it. The smoothing clamp is for walking over
+            // ridges on a static surface, not for the ground
+            // moving underneath - a clamp here would leave him
+            // floating behind a fast drag.
+            this._feetY = landingY - ground.heightAt(this._x);
+        }
+    }
+
+    /** The surface under him vanished (window closed, dock hid):
+     * he drops where he stands; the glue resolves what is below. */
+    detached() {
+        if (this._state === 'gone')
+            return;
+        this._state = 'falling';
+        this._airY = this._feetY;
+        this._hanging = false;
+        this._shakeAcc = 0;
     }
 
     _groundHasSnow() {
@@ -184,9 +238,21 @@ export class Gnome {
         out.toss += toss;
     }
 
+    _touchdown(world) {
+        // Resume on the ground the glue anchored (or, for arrival
+        // descents, the surface he aimed at). Active user: wrap up.
+        this._state = world.active ? 'leaving' : 'entering';
+        this._hanging = false;
+        this._shakeAcc = 0;
+        this._frame = 0;
+        this._loopFrame = 0;
+        this._out.landed = true;
+    }
+
     step(dtMs, world) {
         const out = this._out;
         out.toss = 0;
+        out.landed = false;
         if (!world.masterEnabled || !world.creaturesEnabled) {
             // Gone for good: the director culls us, the glue
             // destroys the actor.
@@ -198,92 +264,184 @@ export class Gnome {
         // the walk; the boundary flag drives loop logic in acting.
         const boundary = this._advanceFrame(dtMs);
 
-        switch (this._state) {
-        case 'entering': {
-            // Nothing to wrap up yet: activity turns an entering
-            // gnome straight around.
-            if (world.active) {
-                this._state = 'leaving';
-                break;
-            }
-            if (this._walk(dtMs, this._spot, this._speed)) {
-                this._state = 'acting';
-                this._relocateTo = null;
-                this._action = pickAction(world.snowing,
-                    this._groundHasSnow(), this._random);
-                this._actionSnowing = world.snowing;
-                this._loopsLeft = pickLoops(this._action, this._random);
-                this._loopFrame = 0;
-                this._frame = 0;
-            }
-            break;
+        const v = world.surfaceVelocity ?? 0;
+        const onWindow = this._ground.kind === 'window';
+
+        // Touchdowns resolve first: a glue-driven landing (or a
+        // self-landed arrival) resumes on the new ground.
+        if (this._pendingLanding &&
+            (this._state === 'parachuting' || this._state === 'falling')) {
+            this._pendingLanding = false;
+            this._touchdown(world);
         }
-        case 'acting': {
-            // One loop-frame boundary per step call at most: the
-            // visit wraps up at the boundary, never mid-frame.
-            if (world.active && boundary) {
-                this._state = 'leaving';
+
+        // Hang-on: windows being shaken pause everything except
+        // the pose; sustained violence tears him loose.
+        let hung = false;
+        if (onWindow && (this._state === 'entering' ||
+            this._state === 'acting' || this._state === 'stepOff')) {
+            if (v >= HANGON_V || (this._hanging && v >= HANGON_RELEASE_V)) {
+                this._hanging = true;
+                hung = true;
+                if (v >= DISLODGE_V) {
+                    this._shakeAcc += dtMs;
+                    if (this._shakeAcc >= DISLODGE_MS) {
+                        this._state = 'falling';
+                        this._airY = this._feetY;
+                        this._airTime = 0;
+                        this._hanging = false;
+                        this._shakeAcc = 0;
+                        hung = false;
+                    }
+                } else {
+                    this._shakeAcc = 0;
+                }
+            } else {
+                this._hanging = false;
+                this._shakeAcc = 0;
+            }
+        } else {
+            this._hanging = false;
+            this._shakeAcc = 0;
+        }
+
+        if (!hung) {
+            switch (this._state) {
+            case 'parachuting': {
+                this._airTime += dtMs;
+                this._airY += DESCENT_PX_PER_SEC * dtMs / 1000;
+                if (this._airY >= this._landingY)
+                    this._touchdown(world);
                 break;
             }
-            if (this._action === ACTIONS.indexOf('shovel')) {
-                this._digTick(dtMs, out);
-                if (this._state !== 'acting')
-                    break; // stint ended inside the dig tick
-                // Relocating suspends the loop countdown.
-                if (this._relocateTo !== null)
-                    break;
+            case 'falling': {
+                // Descends until the glue anchors the surface below.
+                this._airTime += dtMs;
+                this._airY += DESCENT_PX_PER_SEC * dtMs / 1000;
+                break;
             }
-            if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
-                this._loopsLeft--;
-                if (this._loopsLeft <= 0) {
+            case 'entering': {
+                // Nothing to wrap up yet: activity turns an entering
+                // gnome straight around.
+                if (world.active) {
                     this._state = 'leaving';
                     break;
                 }
-                // A weather flip re-picks the action with a fresh
-                // budget; unchanged weather only counts the loops
-                // down (resetting every loop would chain stints
-                // forever while it keeps snowing).
-                if (world.snowing !== this._actionSnowing) {
-                    this._actionSnowing = world.snowing;
+                if (this._walk(dtMs, this._spot, this._speed)) {
+                    this._state = 'acting';
+                    this._relocateTo = null;
                     this._action = pickAction(world.snowing,
                         this._groundHasSnow(), this._random);
+                    this._actionSnowing = world.snowing;
                     this._loopsLeft = pickLoops(this._action, this._random);
+                    this._loopFrame = 0;
+                    this._frame = 0;
                 }
+                break;
             }
-            break;
-        }
-        case 'leaving': {
-            const exitX = this._facing === 1
-                ? this._ground.width + MARGIN : -MARGIN;
-            // Scurry: twice the stroll speed, so a slower idle walk
-            // does not make departures drag (live-round tuning).
-            if (this._walk(dtMs, exitX, this._speed * 2))
-                this._state = 'gone';
-            break;
-        }
-        case 'gone':
-            break;
+            case 'acting': {
+                // One loop-frame boundary per step call at most: the
+                // visit wraps up at the boundary, never mid-frame.
+                if (world.active && boundary) {
+                    this._state = 'leaving';
+                    break;
+                }
+                if (this._action === ACTIONS.indexOf('shovel')) {
+                    this._digTick(dtMs, out);
+                    if (this._state !== 'acting')
+                        break; // stint ended inside the dig tick
+                    // Relocating suspends the loop countdown.
+                    if (this._relocateTo !== null)
+                        break;
+                }
+                if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
+                    this._loopsLeft--;
+                    if (this._loopsLeft <= 0) {
+                        this._state = 'leaving';
+                        break;
+                    }
+                    // A weather flip re-picks the action with a fresh
+                    // budget; unchanged weather only counts the loops
+                    // down (resetting every loop would chain stints
+                    // forever while it keeps snowing).
+                    if (world.snowing !== this._actionSnowing) {
+                        this._actionSnowing = world.snowing;
+                        this._action = pickAction(world.snowing,
+                            this._groundHasSnow(), this._random);
+                        this._loopsLeft = pickLoops(this._action, this._random);
+                    }
+                }
+                break;
+            }
+            case 'stepOff': {
+                // Walk to the window edge, then drop.
+                if (this._walk(dtMs, this._stepOffTarget, this._speed * 2)) {
+                    this._state = 'falling';
+                    this._airY = this._feetY;
+                    this._airTime = 0;
+                }
+                break;
+            }
+            case 'leaving': {
+                if (onWindow) {
+                    // No screen edge on a window: step off the
+                    // nearer edge and parachute down.
+                    this._state = 'stepOff';
+                    this._stepOffTarget = this._x * 2 < this._ground.width
+                        ? 0 : this._ground.width;
+                    break;
+                }
+                const exitX = this._facing === 1
+                    ? this._ground.width + MARGIN : -MARGIN;
+                // Scurry: twice the stroll speed, so a slower idle walk
+                // does not make departures drag (live-round tuning).
+                if (this._walk(dtMs, exitX, this._speed * 2))
+                    this._state = 'gone';
+                break;
+            }
+            case 'gone':
+                break;
+            }
         }
 
         // Feet: follow the pile surface (smoothed), except while
-        // airborne (falling states own y, coming in Task 4).
-        const targetY = this._landingY - this._ground.heightAt(this._x);
-        if (targetY > this._feetY + FEET_MAX_STEP_PX)
-            this._feetY += FEET_MAX_STEP_PX;
-        else if (targetY < this._feetY - FEET_MAX_STEP_PX)
-            this._feetY -= FEET_MAX_STEP_PX;
-        else
-            this._feetY = targetY;
-
-        out.x = this._x;
-        out.y = this._feetY;
+        // airborne - the descent owns y there.
+        const airborne = this._state === 'parachuting' ||
+            this._state === 'falling';
+        if (airborne) {
+            out.x = this._x +
+                Math.sin(this._airTime / 1000 * SWAY_RATE) * SWAY_AMPLITUDE_PX;
+            out.y = this._airY;
+            out.airborneY = this._airY;
+        } else {
+            const targetY = this._landingY - this._ground.heightAt(this._x);
+            if (targetY > this._feetY + FEET_MAX_STEP_PX)
+                this._feetY += FEET_MAX_STEP_PX;
+            else if (targetY < this._feetY - FEET_MAX_STEP_PX)
+                this._feetY -= FEET_MAX_STEP_PX;
+            else
+                this._feetY = targetY;
+            out.x = this._x;
+            out.y = this._feetY;
+            out.airborneY = this._feetY;
+        }
         out.facing = this._facing;
-        // Never emit a null action: a gnome turned around during
-        // entering reaches gone without ever acting, and the glue
-        // indexes its texture table with this value (review C1).
-        out.action = this._state === 'acting' && this._action !== null
-            ? this._action : ACTIONS.indexOf('walk');
-        out.frame = this._frame;
+        if (hung) {
+            out.action = ACTIONS.indexOf('hang-on');
+            // Intensity band, least to most; not a cycle.
+            out.frame = v >= 1600 ? 3 : v >= 1200 ? 2 : v >= 800 ? 1 : 0;
+        } else if (airborne) {
+            // The parachute carries every descent, arrival or fall.
+            out.action = ACTIONS.indexOf('parachute');
+            out.frame = this._frame;
+        } else {
+            // Never emit a null action: a gnome turned around during
+            // entering reaches gone without ever acting, and the glue
+            // indexes its texture table with this value (review C1).
+            out.action = this._state === 'acting' && this._action !== null
+                ? this._action : ACTIONS.indexOf('walk');
+            out.frame = this._frame;
+        }
         out.visible = this._state !== 'gone' && !this._hidden;
         out.done = this._state === 'gone';
         return out;
