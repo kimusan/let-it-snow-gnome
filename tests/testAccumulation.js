@@ -155,3 +155,34 @@ test('shedWater on a dry profile returns nothing', () => {
     const p = new DepthProfile({ width: 120, resolution: 6 });
     equal(p.shedWater(1).length, 0, 'no water, no drops');
 });
+
+test('dig removes requested mass proportionally and conserves it', () => {
+    const p = new DepthProfile({ width: 120, resolution: 6 });
+    p.addSnow(30, 10);
+    p.addSnow(36, 10);   // same column as 30 at res 6
+    p.addSnow(60, 20);
+    const before = p.totalSnow();
+    const moved = p.dig(24, 66, 12);
+    equal(moved, 12);
+    equal(p.totalSnow(), before - 12);
+});
+
+test('dig clamps to available mass and reports honestly', () => {
+    const p = new DepthProfile({ width: 60, resolution: 6 });
+    p.addSnow(30, 5);
+    const moved = p.dig(0, 60, 100);
+    equal(moved, 5);
+    equal(p.totalSnow(), 0);
+    equal(p.dig(0, 60, 10), 0); // bare profile: nothing to move
+});
+
+test('dig sets isDirty only when mass moved', () => {
+    const p = new DepthProfile({ width: 60, resolution: 6 });
+    p.clearDirty();
+    p.dig(0, 60, 10);
+    ok(!p.isDirty);
+    p.addSnow(30, 5);
+    p.clearDirty();
+    p.dig(0, 60, 1);
+    ok(p.isDirty);
+});

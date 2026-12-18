@@ -38,3 +38,68 @@ above the monitor bottom.
   persistent snow (budget reset at every loop boundary); the
   budget now only refreshes when the weather actually flips
   since the action started.
+
+## v1.3 live round, first findings
+
+- Parachute sprites read tiny next to walking gnomes: the -2
+  sheets were scaled per-frame like the main sheet, and a
+  430px-tall parachute frame (canopy included) squeezed to the
+  48px feet line shrinks the gnome under the canopy to ~60% of
+  walking size. The character is drawn at one scale across both
+  sheets - the frame is taller only because of the canopy - so
+  the -2 sheet now scales by the walk row's height instead. The
+  canopy assembly renders ~1.7x the feet line; the gnome under
+  it matches walking size.
+- A gnome parachuted past the bottom panel off the screen: the
+  spec's "if nothing is below, he lands on the panel if it
+  exists" was implemented as surface-scan-else-gone, but the
+  dock is narrower than the screen, so a fall outside its x-range
+  had nothing to catch it. Falls now land on the full-width
+  panel line at the dock's top edge (bare: snow piles only on the
+  dock surface itself, which is a landable surface in its own
+  right); the line exists only while a dock does.
+
+- Correction on the fall-past-the-panel diagnosis: the user's dock
+  is FULL WIDTH, so the "fall outside the dock's x-range"
+  explanation was wrong. The plausible causes with a full-width
+  dock, all now covered: (a) a full-height window under the dock
+  marks the dock's top edge covered, and covered edges are not
+  landable (the same rule that keeps snow from piling there) -
+  the panel line deliberately ignores the exposed flag, since the
+  panel is visibly still there; (b) a gnome flung loose below
+  the dock's top edge (window dragged down into the dock zone)
+  could not be caught from below - the line now catches him,
+  popping up at most the dock's own height; (c) snapshot flaps
+  (the dash actor transiently unreachable) removed the line for
+  a tick - the last seen dock top is now trusted for 1.5s. A
+  fall that still ends below everything logs a journal line
+  naming the x, so a recurrence is diagnosable.
+
+- Root cause of falls passing through everything (found after the
+  user reported it affects EVERY gnome falling from a window):
+  _resolveFall's scan only considered surfaces whose top edge was
+  strictly below the gnome's CURRENT position, while the landing
+  condition required him to have already REACHED the edge - at
+  140px/s he crosses an edge between ticks, so by the first tick
+  where landing was possible, the scan had just excluded the
+  surface. The two conditions could never both hold: window-
+  catching was dead code, and the early return on a found-but-
+  unreachable surface meant the panel fallback never ran either.
+  Fix: eligibility is frozen at the fall START (the brain now
+  records fallFromY at every fall entry) and the surface he fell
+  from is excluded by id; the landing fires when the descent
+  reaches the highest eligible edge. Cost of the id exclusion: a
+  window dragged below a falling gnome no longer re-catches him -
+  the surfaces below it do.
+
+## The cast of six (v1.3)
+
+The user added three sheets: a lady (gnome4) and two kids, boy
+and girl (gnome5/6), same 4x4 + 4x2 layout as the originals.
+All six sheets are drawn full-canvas (walk rows all ~240-270px),
+so the art carries no relative-size signal; the user ruled the
+kids render at 70% of the dock-height reference (a
+PERSONALITY_SCALE table in the layer, applied to every action
+including parachute and hang-on). Population is unchanged - max
+three concurrent, one visit per personality - so an idle
+stretch now samples three looks out of six.

@@ -188,6 +188,25 @@ export class WeatherController {
         this._profiles.delete(id);
     }
 
+    /** The DepthProfile of a live surface, or null (gnome layer). */
+    profileFor(id) {
+        const entry = this._profiles.get(id);
+        return entry ? entry.profile : null;
+    }
+
+    /**
+     * A loose event flake entering the particle system from outside
+     * the weather loop (a gnome tossing a shovel-load over his
+     * shoulder). Force-spawned like other event flakes so it never
+     * vanishes with a full budget; it lands as real snow.
+     */
+    spawnEventFlake(x, y, vx, vy, mass = 0) {
+        if (this.failed)
+            return;
+        this._particles.spawn(ParticleType.SNOW, x, y, vx, vy,
+            { force: true, mass });
+    }
+
     /**
      * Shake-off: a window moving faster than the shake threshold sheds a
      * proportional fraction of its pile as flakes carrying the window's
@@ -350,8 +369,13 @@ export class WeatherController {
         if (s.collectOnWindows) {
             for (const landing of this._particles.landings) {
                 const entry = this._profiles.get(landing.surfaceId);
-                if (entry)
-                    entry.profile.addSnow(landing.x - entry.surface.x, SNOW_PER_FLAKE);
+                if (entry) {
+                    // Fractional masses carry exactly (event flakes
+                    // like gnome tosses); untagged flakes deposit
+                    // the default per-flake amount.
+                    entry.profile.addSnow(landing.x - entry.surface.x,
+                        landing.mass > 0 ? landing.mass : SNOW_PER_FLAKE);
+                }
             }
         }
         for (const splash of this._particles.splashes) {

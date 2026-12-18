@@ -35,6 +35,9 @@ function makeParticle() {
         // plastered against, and -1/+1 for its left/right wall.
         stickId: null,
         stickSide: 0,
+        // Snow mass this flake deposits on landing. 0 = unspecified:
+        // the consumer applies its own per-flake default.
+        mass: 0,
     };
 }
 
@@ -58,7 +61,7 @@ export class ParticleSystem {
         this._splashes = [];
     }
 
-    spawn(type, x, y, vx, vy, { force = false, ttl = 0 } = {}) {
+    spawn(type, x, y, vx, vy, { force = false, ttl = 0, mass = 0 } = {}) {
         if (this._activeCount >= this._budget) {
             if (!force)
                 return false;
@@ -94,6 +97,7 @@ export class ParticleSystem {
         p.ttl = ttl || 0;
         p.stickId = null;
         p.stickSide = 0;
+        p.mass = mass;
         p.active = true;
         this._activeCount++;
         return true;
@@ -265,7 +269,8 @@ export class ParticleSystem {
                         if (isRain) {
                             this._splashes.push({ x: p.x, y: surf.y, surfaceId: surf.id });
                         } else {
-                            this._landings.push({ surfaceId: surf.id, x: p.x, type: p.type });
+                            this._landings.push({ surfaceId: surf.id, x: p.x, type: p.type,
+                                mass: p.mass });
                         }
                         this._kill(p);
                         break;

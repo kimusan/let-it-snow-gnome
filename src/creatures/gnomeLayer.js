@@ -8,7 +8,8 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, ACTIONS, MARGIN } from './gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding }
+    from './gnomeBrain.js';
 import { SafeTicker } from '../watchdog.js';
 
 const TICK_MS = 125; // 8 fps
@@ -21,6 +22,31 @@ const MAX_H = 70;
 // bar height.
 const FEET_FALLBACK_H = 48;
 const SPEED_PX_PER_SEC = 44; // live-round tuning: was 60, too hurried
+// A surface narrower than this is not landable, by parachute or by
+// fall: too tight to stand on, let alone dig.
+const MIN_LAND_W = 120;
+// Synthetic id for the panel walk line: the full monitor width at
+// the dock's top edge, the v1.2 ground. It exists only while a
+// dock does (spec: falls land "on the panel if it exists"); bare,
+// because snow only piles on the dock surface itself, which is a
+// landable surface in its own right.
+const PANEL_ID = '__panel';
+// The dash actor can be transiently unreachable for a tick or two
+// (snapshot flaps); a visible panel must not let gnomes fall
+// through it during one. The last seen dock top is trusted this
+// long.
+const DOCK_CACHE_MS = 1500;
+// Arrival drop bias: drop within +-150px of the pile's peak.
+const DROP_BIAS_PX = 150;
+// Per-personality display scale: the kids (gnome5/6, the boy and
+// the girl) render at 70% of the dock-height reference so they
+// read as kids (user ruling; the sheets are all drawn full-canvas).
+const PERSONALITY_SCALE = [1, 1, 1, 1, 0.7, 0.7];
+// Toss: flakes per event and their launch velocities (px/s);
+// over the shoulder means opposite the facing.
+const TOSS_FLAKES = 3;
+const TOSS_VX = [40, 100];
+const TOSS_VY = [-200, -80];
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
 const _MathRandom = {
@@ -57,26 +83,41 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
 }
 
 export class GnomeLayer {
-    constructor({ stage, monitor, worldProvider, shellProxy, dir }) {
+    constructor({ stage, monitor, worldProvider, shellProxy, dir,
+        snapshot, spawnFlake = null }) {
         this._stage = stage;
         this._monitor = monitor; // primary monitor index
         this._worldProvider = worldProvider;
         this._shell = shellProxy; // { idleMonitor, overview, layoutManager }
         this._dir = dir; // extension dir containing gnomes/
+        this._snapshot = snapshot; // surface/velocity cache (may be null in tests)
+        this._spawnFlake = spawnFlake; // (x, y, vx, vy) global coords
         this._random = _MathRandom;
         this._director = new GnomeDirector({ random: this._random });
-        this._gnomes = []; // { brain, actor }
+        this._gnomes = []; // { brain, actor, id, ground, originX, landingY, lastW }
         this._textures = null; // [personality][action][frame] -> {image,w,h}
         this._timer = 0;
         this._ticker = null;
         this._journalAcc = 0;
         this._journalCostUs = 0;
         this._journalTicks = 0;
+        // Last seen dock top edge (global y) and when; see
+        // _dockLine.
+        this._dockTopY = 0;
+        this._dockTopUs = 0;
+    }
+
+    /** Monitor hotplug can move the primary index (review M6). */
+    setMonitor(index) {
+        this._monitor = index;
     }
 
     enable() {
         this.disable();
         this._textures = this._loadTextures();
+        // Any personality loadable at all? (Per-personality
+        // degradation: partial loads keep the feature alive.)
+        this._texOk = this._textures.some(t => t !== null);
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -111,34 +152,66 @@ export class GnomeLayer {
     }
 
     _loadTextures() {
-        let textures = null;
-        try {
-            textures = [0, 1, 2].map(p => this._loadPersonality(this._dir, p));
-        } catch (e) {
-            console.warn(`[let-it-snow] gnomes: texture load failed: ${e.message}`);
+        // Per-personality degradation (review M1): one corrupt
+        // sheet must not kill the whole feature - the director's
+        // arrivals for that personality are dropped instead.
+        const textures = [];
+        for (let p = 0; p < PERSONALITY_SCALE.length; p++) {
+            try {
+                textures.push(this._loadPersonality(this._dir, p));
+            } catch (e) {
+                console.warn(`[let-it-snow] gnomes: gnome${p + 1} ` +
+                    `texture load failed: ${e.message}`);
+                textures.push(null);
+            }
         }
         return textures;
     }
 
     _loadPersonality(dir, p) {
-        const sheet = GdkPixbuf.Pixbuf.new_from_file(
-            GLib.build_filenamev([dir, 'gnomes', `gnome${p + 1}.png`]));
-        const cfg = JSON.parse(GLib.file_get_contents(GLib.build_filenamev(
-            [dir, 'gnomes', `gnome${p + 1}.json`]))[1]);
+        // Two sheets per personality: actions 0-3 (walk, shovel,
+        // umbrella, sleep) are rows of the 4x4 main sheet; actions
+        // 4-5 (parachute, hang-on) are rows 0-1 of the 4x2 -2
+        // sheet. The character is drawn at one scale across both
+        // sheets - a parachute frame is taller only because the
+        // canopy towers over the gnome - so the -2 sheet scales by
+        // the WALK row's height, not each frame's own height:
+        // scaling a 430px parachute frame to the 48px feet line
+        // would shrink the gnome under the canopy to ~60% of his
+        // walking size (live-round finding). The walk reference
+        // keeps him walk-sized everywhere; the canopy just adds
+        // height above.
+        const main = this._openSheet(dir, `gnome${p + 1}`);
+        const extra = this._openSheet(dir, `gnome${p + 1}-2`);
+        let walkRefH = 0;
+        for (let f = 0; f < 4; f++)
+            walkRefH += main.cfg.frames[f].h;
+        walkRefH = Math.max(1, walkRefH / 4);
+        const feetH = this._feetHeight() * PERSONALITY_SCALE[p];
         const perAction = [];
         for (let a = 0; a < ACTIONS.length; a++) {
+            const src = a < 4 ? main : extra;
+            const row = a < 4 ? a : a - 4;
             const frames = [];
             for (let f = 0; f < 4; f++) {
-                const fr = cfg.frames[a * 4 + f];
-                // Downscale to display height (feet-line height per
-                // frame keeps proportions per action) at load: 48
-                // full-res textures would cost ~19MB GPU.
-                frames.push(premultiplyCopy(sheet, fr.x, fr.y, fr.w, fr.h,
-                    Math.min(1, this._feetHeight() / fr.h)));
+                const fr = src.cfg.frames[row * 4 + f];
+                // Downscale at load: 144 full-res textures (six
+                // personalities) would cost ~56MB GPU.
+                const refH = a < 4 ? fr.h : walkRefH;
+                frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
+                    Math.min(1, feetH / refH)));
             }
             perAction.push(frames);
         }
         return perAction;
+    }
+
+    _openSheet(dir, name) {
+        const img = GdkPixbuf.Pixbuf.new_from_file(
+            GLib.build_filenamev([dir, 'gnomes', `${name}.png`]));
+        const cfg = JSON.parse(GLib.file_get_contents(GLib.build_filenamev(
+            [dir, 'gnomes', `${name}.json`]))[1]);
+        return { img, cfg };
     }
 
     _feetHeight() {
@@ -160,8 +233,8 @@ export class GnomeLayer {
     _tick(dtMs) {
         const shell = this._shell;
         const start = GLib.get_monotonic_time();
-        if (!this._textures)
-            return; // load failed; enable() logged it
+        if (!this._texOk)
+            return; // no personality loaded; enable() logged it
 
         const idleMs = shell.idleMonitor.get_idletime();
         const overview = shell.overview.visible;
@@ -171,15 +244,32 @@ export class GnomeLayer {
             // Gone for good: destroy everything now (the brains
             // would go gone next step anyway).
             this._cullAll();
+            this._snapshot?.consumed(); // no stale peaks (review M4)
             return;
         }
-        if (overview) {
+        const snapshot = this._snapshot;
+        const staleOverview = snapshot !== null && snapshot.alive === true &&
+            snapshot.overviewVisible === true;
+        if (overview || staleOverview) {
             // Hidden but not gone: resume where they left off when
-            // the overview closes.
+            // the overview closes. The stale-snapshot arm covers
+            // the first tick(s) after close: the weather tick
+            // sampled THUMBNAIL geometry while the overview was
+            // open, and until it republishes real rects the gnome
+            // layer must not re-anchor anyone to them (review I2).
             for (const g of this._gnomes)
                 g.actor.hide();
+            this._snapshot?.consumed();
             return;
         }
+
+        const alive = snapshot !== null && snapshot.alive === true;
+        const m = shell.layoutManager
+            ? shell.layoutManager.monitors[this._monitor] : null;
+        const monX = m ? m.x : 0;
+        const monY = m ? m.y : 0;
+        const monW = m ? m.width : 1920;
+        const monH = m ? m.height : 1080;
 
         const result = this._director.update(dtMs, {
             idleMs,
@@ -188,26 +278,12 @@ export class GnomeLayer {
             creaturesEnabled: world.creaturesEnabled,
             population: this._gnomes.map(g => g.brain),
         });
-        for (const personality of result.arrivals) {
-            const facing = this._random.next() < 0.5 ? -1 : 1;
-            const stageActor = this._stage.monitorActors.get(this._monitor);
-            if (!stageActor)
-                continue;
-            const startX = facing === 1
-                ? -MARGIN : this._panelWidth() + MARGIN;
-            const brain = new Gnome({ personality,
-                random: this._random, startX, facing,
-                panelWidth: this._panelWidth(),
-                speedPxPerSec: SPEED_PX_PER_SEC });
-            const actor = new Clutter.Actor({ reactive: false });
-            actor.set_content(this._textures[personality][0][0].image);
-            actor.set_size(this._textures[personality][0][0].w,
-                this._textures[personality][0][0].h);
-            stageActor.add_child(actor);
-            const entry = { brain, actor, w: 0, h: 0 };
-            this._gnomes.push(entry);
-            this._syncActor(entry, brain.step(0, world));
+        if (alive) {
+            for (const personality of result.arrivals)
+                this._spawnArrival(personality, world, snapshot, monX, monY);
         }
+        // A dead snapshot drops arrivals: no landable surfaces, and
+        // gnomes must not ride stale rects.
         for (const brain of result.departures) {
             const idx = this._gnomes.findIndex(g => g.brain === brain);
             if (idx >= 0) {
@@ -217,7 +293,18 @@ export class GnomeLayer {
         }
 
         for (const g of this._gnomes) {
-            const state = g.brain.step(dtMs, world);
+            const brain = g.brain;
+            this._resolveGround(g, alive, monX, monY, monW);
+            // One shared world object: surfaceVelocity is the only
+            // per-gnome field, set just before the step that reads
+            // it (no allocations on the tick path).
+            world.surfaceVelocity = alive && snapshot.velocityOf
+                ? (snapshot.velocityOf(g.id) || 0) : 0;
+            const state = brain.step(dtMs, world);
+            if (state.toss > 0 && this._spawnFlake)
+                this._tossFlakes(g, state, monX, monY);
+            if (brain._state === 'falling')
+                this._resolveFall(g, state, alive, monX, monY, monW, monH);
             this._syncActor(g, state);
         }
         // Gone gnomes are NOT culled here: the director must see
@@ -237,6 +324,349 @@ export class GnomeLayer {
             this._journalCostUs = 0;
             this._journalTicks = 0;
         }
+        // Peaks were read this tick; the next gnome tick starts a
+        // fresh peak window.
+        this._snapshot?.consumed();
+    }
+
+    /** Surface lookup in the cached snapshot: primary monitor only. */
+    _findSurface(snapshot, id) {
+        const surfaces = snapshot.surfaces;
+        for (let i = 0; i < surfaces.length; i++) {
+            const s = surfaces[i];
+            if (s.id === id && s.monitor === this._monitor)
+                return s;
+        }
+        return null;
+    }
+
+    /** Landable: exposed, sane width, on the primary monitor. */
+    _landable(s) {
+        return s.exposed && s.w >= MIN_LAND_W &&
+            (s.kind === 'window' || s.kind === 'dock');
+    }
+
+    /**
+     * Ground wrapper around a surface's live DepthProfile. Built
+     * once per landing; the profile reference is refreshed in
+     * place each tick (weather flips empty the same object, window
+     * resizes resample it), so the brain never sees a stale pile.
+     * Methods delegate through this.profile - never captured.
+     */
+    _makeGround(kind, profile) {
+        return {
+            kind,
+            width: profile.width,
+            profile,
+            heightAt(x) {
+                return this.profile.heightAt(x);
+            },
+            dig(x0, x1, maxAmount) {
+                return this.profile.dig(x0, x1, maxAmount);
+            },
+            addSnow(x, amount) {
+                this.profile.addSnow(x, amount);
+            },
+            totalSnow() {
+                return this.profile.totalSnow();
+            },
+        };
+    }
+
+    /** The dock surface on the primary monitor, or null. */
+    _dockSurface(snapshot) {
+        const surfaces = snapshot.surfaces;
+        for (let i = 0; i < surfaces.length; i++) {
+            const s = surfaces[i];
+            if (s.kind === 'dock' && s.monitor === this._monitor)
+                return s;
+        }
+        return null;
+    }
+
+    /**
+     * Global y of the dock's top edge, live or very recently
+     * seen. Deliberately ignores the dock's exposed flag: a
+     * full-height window under a full-width dock marks the edge
+     * covered (rightly - snow cannot pile there), but the panel
+     * is still visibly there and must still catch gnomes.
+     */
+    _dockLine(snapshot) {
+        const dock = this._dockSurface(snapshot);
+        if (dock) {
+            this._dockTopY = dock.y;
+            this._dockTopUs = GLib.get_monotonic_time();
+            return dock.y;
+        }
+        if (GLib.get_monotonic_time() - this._dockTopUs < DOCK_CACHE_MS)
+            return this._dockTopY;
+        return null;
+    }
+
+    /** Bare full-width panel ground at the dock's top edge. */
+    _panelGround(monW) {
+        return {
+            kind: 'panel',
+            width: monW,
+            heightAt: () => 0,
+            dig: () => 0,
+            addSnow: () => {},
+            totalSnow: () => 0,
+        };
+    }
+
+    _spawnArrival(personality, world, snapshot, monX, monY) {
+        const stageActor = this._stage.monitorActors.get(this._monitor);
+        if (!stageActor)
+            return;
+        // A personality whose sheets failed to load has no
+        // textures: its arrivals are dropped (review M1).
+        if (!this._textures[personality])
+            return;
+        // Snow-biased choice over the landable surfaces (pure
+        // pickLanding; weight = pile mass with a dry-day floor).
+        const cands = [];
+        for (const s of snapshot.surfaces) {
+            if (s.monitor !== this._monitor || !this._landable(s))
+                continue;
+            const profile = snapshot.profileFor(s.id);
+            if (!profile)
+                continue;
+            const snow = profile.totalSnow();
+            cands.push({ id: s.id, kind: s.kind, x: s.x, y: s.y, w: s.w,
+                profile, weight: Math.max(1, snow) });
+        }
+        const cand = pickLanding(cands, this._random);
+        if (!cand)
+            return; // nothing to land on: the arrival is dropped
+        // Drop x biased toward the pile's peak; a dry surface gets
+        // any spot. Clamped so narrow windows still fit a margin.
+        const w = cand.profile.width;
+        const lo = Math.min(MARGIN, w / 2);
+        const hi = w - lo;
+        let maxX = 0;
+        let maxH = -1;
+        for (let i = 0; i < 10; i++) {
+            const x = (i + 0.5) * w / 10;
+            const h = cand.profile.heightAt(x);
+            if (h > maxH) {
+                maxH = h;
+                maxX = x;
+            }
+        }
+        let dropX;
+        if (maxH < 1)
+            dropX = lo + this._random.next() * (hi - lo);
+        else
+            dropX = Math.max(lo, Math.min(hi,
+                maxX + (this._random.next() * 2 - 1) * DROP_BIAS_PX));
+        const ground = this._makeGround(cand.kind, cand.profile);
+        const facing = this._random.next() < 0.5 ? -1 : 1;
+        const brain = new Gnome({ personality,
+            random: this._random, facing,
+            airborne: true, dropX, dropFromY: 0,
+            landingY: cand.y - monY, ground,
+            speedPxPerSec: SPEED_PX_PER_SEC });
+        const actor = new Clutter.Actor({ reactive: false });
+        actor.set_content(this._textures[personality][4][0].image);
+        actor.set_size(this._textures[personality][4][0].w,
+            this._textures[personality][4][0].h);
+        stageActor.add_child(actor);
+        const entry = { brain, actor, id: cand.id, ground,
+            originX: cand.x - monX, landingY: cand.y - monY,
+            lastW: cand.w };
+        this._gnomes.push(entry);
+        this._syncActor(entry, brain.step(0, world));
+    }
+
+    /**
+     * Keep a grounded or descending gnome anchored to its surface:
+     * moved geometry re-anchors (setGround snaps the feet with the
+     * surface), a vanished surface detaches him into a fall, and a
+     * dead snapshot detaches everything (no riding stale rects).
+     * Falling gnomes are NOT touched here - their landing is
+     * resolved from scratch in _resolveFall, and setGround during
+     * a fall is the touchdown trigger.
+     */
+    _resolveGround(g, alive, monX, monY, monW) {
+        const brain = g.brain;
+        const state = brain._state;
+        if (state === 'gone' || state === 'falling')
+            return;
+        const snapshot = this._snapshot;
+        if (!alive) {
+            brain.detached();
+            return;
+        }
+        if (g.id === PANEL_ID) {
+            // The panel line follows the dock's top edge while a
+            // dock exists; no dock, no panel - he drops.
+            const line = this._dockLine(snapshot);
+            if (line === null) {
+                brain.detached();
+                return;
+            }
+            const top = line - monY;
+            if (top !== g.landingY) {
+                g.landingY = top;
+                brain.setGround(g.ground, top);
+            }
+            g.ground.width = monW;
+            return;
+        }
+        const s = this._findSurface(snapshot, g.id);
+        const profile = s ? snapshot.profileFor(s.id) : null;
+        if (!s || !profile) {
+            // Window closed/minimized/moved off-primary, dock hid,
+            // or the pile is gone (weather flip drops profiles):
+            // drop where he stands; the fall resolves below.
+            brain.detached();
+            return;
+        }
+        g.ground.profile = profile;
+        g.ground.width = profile.width;
+        g.ground.kind = s.kind;
+        g.originX = s.x - monX;
+        // Occluded top edge under his feet: another window slid
+        // over the strip he stands on. The pile is plowed away; a
+        // gnome left anchored there is drawn standing on the
+        // covering window's face - same treatment as the surface
+        // vanishing (review I3).
+        const localX = g.brain._x;
+        if (s.covered) {
+            for (const [lo, hi] of s.covered) {
+                if (localX >= lo && localX <= hi) {
+                    brain.detached();
+                    return;
+                }
+            }
+        }
+        const landingY = s.y - monY;
+        if (landingY !== g.landingY || s.w !== g.lastW) {
+            g.landingY = landingY;
+            g.lastW = s.w;
+            // Only on real change: an unchanged call would snap the
+            // feet every tick and defeat the ridge-walking clamp.
+            // A parachuting arrival just retargets its descent.
+            brain.setGround(g.ground, landingY);
+        }
+    }
+
+    /**
+     * A falling gnome lands on the highest surface whose top edge
+     * was below his fall START once the descent reaches it; the
+     * full-width panel line at the dock's top edge catches him
+     * anywhere else at that height. The start line and the
+     * surface he fell from are frozen on the fall's first tick.
+     *
+     * Eligibility must NOT be tested against his current
+     * position: the descent crosses a surface's top edge between
+     * ticks, so by the first tick where he has reached it, the
+     * edge is no longer strictly below him and the very scan that
+     * should land him skips it - the two conditions can never
+     * both hold. That dead landing check is why every gnome
+     * falling from a window passed through all surfaces and sailed
+     * past the panel (live finding). The surface he fell from is
+     * excluded by id for the whole fall: its top edge sits at his
+     * feet at the start and would otherwise catch him straight
+     * back (the cost: a window dragged below him mid-fall no
+     * longer re-catches him; the surfaces below it do).
+     */
+    _resolveFall(g, state, alive, monX, monY, monW, monH) {
+        const brain = g.brain;
+        if (!alive) {
+            if (state.airborneY >= monH)
+                brain.abort();
+            return;
+        }
+        if (g.fellFromId === undefined) {
+            g.fellFromId = g.id;
+            g.fallStartY = monY + brain.fallFromY;
+        }
+        const snapshot = this._snapshot;
+        const gx = monX + g.originX + state.x;
+        let best = null;
+        let bestTop = Infinity;
+        for (const s of snapshot.surfaces) {
+            if (s.monitor !== this._monitor || !this._landable(s))
+                continue;
+            if (s.id === g.fellFromId)
+                continue;
+            if (s.y <= g.fallStartY + 1)
+                continue; // not below where the fall began
+            if (gx < s.x || gx > s.x + s.w)
+                continue;
+            if (s.y < bestTop) {
+                bestTop = s.y;
+                best = s;
+            }
+        }
+        const dockLine = this._dockLine(snapshot);
+        const panelTop = dockLine === null ? Infinity : dockLine - monY;
+        // Ties go to the real surface (the dock's top edge IS the
+        // panel line's y): a fall onto the dock's x-range lands on
+        // the snowy, diggable dock surface, not the bare line
+        // (review M3; fellFromId already prevents re-catching the
+        // surface the fall started from).
+        if (best && bestTop <= panelTop) {
+            const topLocal = best.y - monY;
+            if (state.airborneY >= topLocal) {
+                const profile = snapshot.profileFor(best.id);
+                if (profile) {
+                    const ground = this._makeGround(best.kind, profile);
+                    brain.setGround(ground, topLocal, gx - best.x);
+                    g.id = best.id;
+                    g.ground = ground;
+                    g.originX = best.x - monX;
+                    g.landingY = topLocal;
+                    g.lastW = best.w;
+                    g.fellFromId = undefined;
+                    g.fallStartY = 0;
+                }
+            }
+            return;
+        }
+        if (panelTop !== Infinity) {
+            // Catches even a gnome flung loose below the dock's top
+            // edge (a window dragged down into the dock zone): the
+            // pop-up is at most the dock's own height and reads as
+            // landing on the panel.
+            if (state.airborneY >= panelTop) {
+                const ground = this._panelGround(monW);
+                brain.setGround(ground, panelTop, gx - monX);
+                g.id = PANEL_ID;
+                g.ground = ground;
+                g.originX = 0;
+                g.landingY = panelTop;
+                g.lastW = monW;
+                g.fellFromId = undefined;
+                g.fallStartY = 0;
+            }
+            return;
+        }
+        if (state.airborneY >= monH) {
+            console.log('[let-it-snow] gnomes: a fall found no surface and ' +
+                `no panel line below x=${Math.round(gx)} - gone`);
+            brain.abort();
+        }
+    }
+
+    /** Shovel toss: 1-3 real flakes over his shoulder, sharing the
+     * tossed mass exactly (mass-conserving end-to-end: the profile
+     * lost it, the flakes deposit it back wherever they land). */
+    _tossFlakes(g, state, monX, monY) {
+        const n = 1 + Math.floor(this._random.next() * TOSS_FLAKES);
+        const gx = monX + g.originX + state.x;
+        const gy = monY + state.y;
+        const back = -state.facing;
+        const each = state.toss / n;
+        for (let i = 0; i < n; i++) {
+            const vx = back * (TOSS_VX[0] +
+                this._random.next() * (TOSS_VX[1] - TOSS_VX[0]));
+            const vy = TOSS_VY[0] +
+                this._random.next() * (TOSS_VY[1] - TOSS_VY[0]);
+            this._spawnFlake(gx, gy - 30, vx, vy, each);
+        }
     }
 
     _cullAll() {
@@ -250,48 +680,22 @@ export class GnomeLayer {
         this._gnomes.length = 0;
     }
 
-    _panelWidth() {
-        const m = this._shell.layoutManager ?
-            this._shell.layoutManager.monitors[this._monitor] : null;
-        if (m)
-            return m.width;
-        return 1920; // unreachable with the real shell proxy
-    }
-
     _syncActor(g, state) {
         const tex = this._textures[g.brain.personality][state.action][state.frame];
         g.actor.set_content(tex.image);
         g.actor.set_size(tex.w, tex.h);
-        const feetY = this._feetTop();
         const w = tex.w;
         // Flip around the sprite's own center: with pivot at the
         // actor's center, scale_x = -1 mirrors in place.
         g.actor.set_pivot_point(0.5, 0.5);
         g.actor.scale_x = state.facing;
-        g.actor.set_translation(Math.round(state.x - w / 2),
-            Math.round(feetY - tex.h), 0);
+        // The brain speaks surface-local x and monitor-local y;
+        // originX is the surface's left edge in monitor space.
+        g.actor.set_translation(Math.round(g.originX + state.x - w / 2),
+            Math.round(state.y - tex.h), 0);
         if (state.visible)
             g.actor.show();
         else
             g.actor.hide();
-    }
-
-    _feetTop() {
-        // Y of the feet line in stage-actor coordinates (the stage
-        // actor spans the monitor).
-        const m = this._shell.layoutManager ?
-            this._shell.layoutManager.monitors[this._monitor] : null;
-        const monitorH = m ? m.height : 1080;
-        try {
-            const dash = this._shell.overview.dash;
-            if (dash && dash.get_stage()) {
-                const [, y] = dash.get_transformed_position();
-                if (y > 0)
-                    return y - (m ? m.y : 0);
-            }
-        } catch (e) {
-            // no dash
-        }
-        return monitorH - FEET_FALLBACK_H;
     }
 }

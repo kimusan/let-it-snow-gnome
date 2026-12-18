@@ -11,6 +11,7 @@ import { BudgetController, SafeTicker } from './src/watchdog.js';
 import { LiveWeatherService } from './src/liveWeather.js';
 import { PanelIndicator } from './src/indicator.js';
 import { GnomeLayer } from './src/creatures/gnomeLayer.js';
+import { makePeakTracker } from './src/creatures/gnomeBrain.js';
 import { effectiveSnapshot } from './src/weather/weatherMap.js';
 
 const TICK_MS = 33; // ~30 fps
@@ -57,10 +58,30 @@ export default class LetItSnowExtension extends Extension {
         // idle monitor now lives on the backend. Resolve once.
         this._idleMonitor = Main.layoutManager.idleMonitor ??
             global.backend.get_core_idle_monitor();
+        // Surface/velocity snapshot the gnome layer reads at 8fps
+        // (alive: false until the first weather tick and after a
+        // tick self-disable - gnomes never ride stale rects).
+        this._peakVelocities = makePeakTracker();
+        this._surfaceSnapshot = {
+            alive: false,
+            surfaces: [],
+            // True while the last weather sample saw the overview:
+            // those rects are THUMBNAILS, not real window geometry,
+            // and the gnome layer must not ride them (review I2).
+            overviewVisible: false,
+            velocityOf: id => this._peakVelocities.peakOf(id),
+            consumed: () => this._peakVelocities.consumed(),
+            profileFor: id => this._controller ? this._controller.profileFor(id) : null,
+        };
         this._gnomeLayer = new GnomeLayer({
             stage: this._stage,
             monitor: Main.layoutManager.primaryIndex,
             dir: this.path,
+            snapshot: this._surfaceSnapshot,
+            // Shovel tosses enter the weather's particle system as
+            // real flakes and land as real snow.
+            spawnFlake: (x, y, vx, vy, mass) =>
+                this._controller.spawnEventFlake(x, y, vx, vy, mass),
             shellProxy: {
                 idleMonitor: this._idleMonitor,
                 overview: Main.overview,
@@ -148,6 +169,9 @@ export default class LetItSnowExtension extends Extension {
             this._renderer?.clear();
             this._stage.enable(); // disable() + rebuild for the new set
             this._controller.setSpawnRects(spawnRectsForMonitors(Main.layoutManager.monitors));
+            // A hotplug can move the primary index; the layer must
+            // not stay keyed to the old monitor (review M6).
+            this._gnomeLayer?.setMonitor(Main.layoutManager.primaryIndex);
             this._gnomeLayer?.enable();
         });
 
@@ -213,6 +237,9 @@ export default class LetItSnowExtension extends Extension {
             if (!alive) {
                 console.warn('[let-it-snow] watchdog: effect self-disabled after repeated failures');
                 this._timer = null;
+                // Gnomes must not ride stale window rects forever.
+                if (this._surfaceSnapshot)
+                    this._surfaceSnapshot.alive = false;
                 return GLib.SOURCE_REMOVE;
             }
             return GLib.SOURCE_CONTINUE;
@@ -260,6 +287,18 @@ export default class LetItSnowExtension extends Extension {
         // Shake-off: fast window motion sheds its snow.
         for (const [id, v] of velocities)
             this._controller.applyWindowMotion(id, v);
+
+        // Surface/velocity snapshot for the gnome layer: refreshed
+        // every weather tick, peaks held between gnome ticks so
+        // short shake spikes are not aliased away at 8fps. The
+        // overview flag travels with the rects: during the overview
+        // the sample sees thumbnail geometry, and the gnome layer
+        // must keep hiding until the first post-close sample.
+        for (const [id, v] of velocities)
+            this._peakVelocities.observe(id, v.speed);
+        this._surfaceSnapshot.alive = true;
+        this._surfaceSnapshot.surfaces = surfaces;
+        this._surfaceSnapshot.overviewVisible = Main.overview.visible;
 
         this._lastSampleMs = (GLib.get_monotonic_time() - sampleStart) / 1000;
         this._controller.tick(dtMs ?? TICK_MS);

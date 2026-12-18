@@ -66,20 +66,42 @@ How it behaves:
 
 ## Gnomes
 
-Small gnomes occasionally visit the bottom panel — but only while
-the computer is idle. Leave the machine alone for about a minute
-and the first one walks in from a screen edge; the longer the
-idle stretch, the more join (up to three, each with its own look
-and gait). The moment you touch the keyboard or mouse they finish
-what they are doing and walk off.
+Small gnomes occasionally drop in — but only while the computer
+is idle. Leave the machine alone for about a minute and the first
+one parachutes down from the top of the screen; the longer the
+idle stretch, the more join (up to three at a time, chosen from a
+cast of six — three grown gnomes, a lady, and two kids, the kids
+a head shorter than the grown-ups). They prefer landing where
+snow has piled up — the panel, or the top edge of a window — and
+the moment you touch the keyboard or mouse they finish what they
+are doing and leave.
 
-What they do depends on the weather: while it is snowing they
-shovel, otherwise they put up an umbrella and take a nap — even in
-the rain. Gnomes hide with the overview and disappear at once when
-the master switch or the Creatures "Gnomes" toggle in preferences
-is off. They are pure decoration: click-through, capped at three,
-and drawn on a slow timer of their own that stays off the weather
-simulation's hot path.
+Who they are and why they gripe, nap, and parachute the way they
+do: [The Gnomes](docs/gnome-story.md).
+
+The gnomes live in the same snow as the weather does. Their feet
+ride the actual pile surface, up over ridges and down into their
+own digs: shovelling moves real snow mass, the ground sinks under
+the shovel, a ridge grows in front of it and slumps naturally,
+and dug snow stays moved after they leave. Every so often a
+shovel-load is tossed over a shoulder as real flakes that land as
+real snow. When a spot is dug down to the bare edge they stroll
+to the next pile and dig again. Windows are fair game too: a
+gnome on a window top digs that window's pile and rides along
+when you drag the window. Shake it gently and he hangs on; shake
+it hard and he is flung loose — the parachute opens mid-fall and
+he lands on whatever is below. A window closed or moved under his
+feet, or a gnome strolling off a window edge on his way out, gets
+the same parachute ride down.
+
+On a dry day they still visit: parachute in, put up an umbrella
+and take a nap — even in the rain; without snow there is simply
+nothing to shovel. Without a dock, gnomes only parachute onto
+window tops. They hide with the overview and disappear at once
+when the master switch or the Creatures "Gnomes" toggle in
+preferences is off. They are pure decoration: click-through,
+capped at three, and drawn on a slow timer of their own that
+stays off the weather simulation's hot path.
 
 ## Tests
 
