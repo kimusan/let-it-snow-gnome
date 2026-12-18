@@ -501,7 +501,10 @@ export class Gnome {
 const FIRST_ARRIVAL_MS = 60000;
 const ARRIVAL_STEP_MS = 45000;
 const MAX_CONCURRENT = 3;
-const PERSONALITIES = [0, 1, 2];
+// Six looks as of v1.3: three grown gnomes, a lady, and two kids
+// (boy and girl; gnome5/6). One visit per personality, max three
+// concurrent, so an idle stretch samples three of the six.
+const PERSONALITIES = [0, 1, 2, 3, 4, 5];
 
 /**
  * Peak-hold velocity combiner: the weather tick observes window

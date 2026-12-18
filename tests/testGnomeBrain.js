@@ -680,3 +680,11 @@ test('every fall entry records the fall start line', () => {
     ok(fell);
     equal(g3.fallFromY, 100);
 });
+
+test('the cast spans six personalities', () => {
+    const d = new GnomeDirector({ random: seqRandom(0.99) });
+    const r = d.update(1000, { idleMs: 60000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 1);
+    equal(r.arrivals[0], 5); // the girl is a legal arrival
+});

@@ -91,3 +91,15 @@ above the monitor bottom.
   reaches the highest eligible edge. Cost of the id exclusion: a
   window dragged below a falling gnome no longer re-catches him -
   the surfaces below it do.
+
+## The cast of six (v1.3)
+
+The user added three sheets: a lady (gnome4) and two kids, boy
+and girl (gnome5/6), same 4x4 + 4x2 layout as the originals.
+All six sheets are drawn full-canvas (walk rows all ~240-270px),
+so the art carries no relative-size signal; the user ruled the
+kids render at 70% of the dock-height reference (a
+PERSONALITY_SCALE table in the layer, applied to every action
+including parachute and hang-on). Population is unchanged - max
+three concurrent, one visit per personality - so an idle
+stretch now samples three looks out of six.

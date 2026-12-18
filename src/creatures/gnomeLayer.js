@@ -38,6 +38,10 @@ const PANEL_ID = '__panel';
 const DOCK_CACHE_MS = 1500;
 // Arrival drop bias: drop within +-150px of the pile's peak.
 const DROP_BIAS_PX = 150;
+// Per-personality display scale: the kids (gnome5/6, the boy and
+// the girl) render at 70% of the dock-height reference so they
+// read as kids (user ruling; the sheets are all drawn full-canvas).
+const PERSONALITY_SCALE = [1, 1, 1, 1, 0.7, 0.7];
 // Toss: flakes per event and their launch velocities (px/s);
 // over the shoulder means opposite the facing.
 const TOSS_FLAKES = 3;
@@ -142,7 +146,9 @@ export class GnomeLayer {
     _loadTextures() {
         let textures = null;
         try {
-            textures = [0, 1, 2].map(p => this._loadPersonality(this._dir, p));
+            textures = [];
+            for (let p = 0; p < PERSONALITY_SCALE.length; p++)
+                textures.push(this._loadPersonality(this._dir, p));
         } catch (e) {
             console.warn(`[let-it-snow] gnomes: texture load failed: ${e.message}`);
         }
@@ -168,7 +174,7 @@ export class GnomeLayer {
         for (let f = 0; f < 4; f++)
             walkRefH += main.cfg.frames[f].h;
         walkRefH = Math.max(1, walkRefH / 4);
-        const feetH = this._feetHeight();
+        const feetH = this._feetHeight() * PERSONALITY_SCALE[p];
         const perAction = [];
         for (let a = 0; a < ACTIONS.length; a++) {
             const src = a < 4 ? main : extra;

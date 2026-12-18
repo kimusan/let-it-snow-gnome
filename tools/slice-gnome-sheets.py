@@ -23,9 +23,15 @@ SHEETS = [
     ("gnome1", 4, 4),
     ("gnome2", 4, 4),
     ("gnome3", 4, 4),
+    ("gnome4", 4, 4),
+    ("gnome5", 4, 4),
+    ("gnome6", 4, 4),
     ("gnome1-2", 4, 2),
     ("gnome2-2", 4, 2),
     ("gnome3-2", 4, 2),
+    ("gnome4-2", 4, 2),
+    ("gnome5-2", 4, 2),
+    ("gnome6-2", 4, 2),
 ]
 ALPHA_THRESHOLD = 32
 
