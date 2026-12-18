@@ -25,6 +25,12 @@ const SPEED_PX_PER_SEC = 44; // live-round tuning: was 60, too hurried
 // A surface narrower than this is not landable, by parachute or by
 // fall: too tight to stand on, let alone dig.
 const MIN_LAND_W = 120;
+// Synthetic id for the panel walk line: the full monitor width at
+// the dock's top edge, the v1.2 ground. It exists only while a
+// dock does (spec: falls land "on the panel if it exists"); bare,
+// because snow only piles on the dock surface itself, which is a
+// landable surface in its own right.
+const PANEL_ID = '__panel';
 // Arrival drop bias: drop within +-150px of the pile's peak.
 const DROP_BIAS_PX = 150;
 // Toss: flakes per event and their launch velocities (px/s);
@@ -138,11 +144,22 @@ export class GnomeLayer {
         // Two sheets per personality: actions 0-3 (walk, shovel,
         // umbrella, sleep) are rows of the 4x4 main sheet; actions
         // 4-5 (parachute, hang-on) are rows 0-1 of the 4x2 -2
-        // sheet. Per-frame feet-line scaling as v1.2: the hang-on
-        // poses stay walk-sized, the parachute reads as a compact
-        // canopy-and-gnome assembly.
+        // sheet. The character is drawn at one scale across both
+        // sheets - a parachute frame is taller only because the
+        // canopy towers over the gnome - so the -2 sheet scales by
+        // the WALK row's height, not each frame's own height:
+        // scaling a 430px parachute frame to the 48px feet line
+        // would shrink the gnome under the canopy to ~60% of his
+        // walking size (live-round finding). The walk reference
+        // keeps him walk-sized everywhere; the canopy just adds
+        // height above.
         const main = this._openSheet(dir, `gnome${p + 1}`);
         const extra = this._openSheet(dir, `gnome${p + 1}-2`);
+        let walkRefH = 0;
+        for (let f = 0; f < 4; f++)
+            walkRefH += main.cfg.frames[f].h;
+        walkRefH = Math.max(1, walkRefH / 4);
+        const feetH = this._feetHeight();
         const perAction = [];
         for (let a = 0; a < ACTIONS.length; a++) {
             const src = a < 4 ? main : extra;
@@ -150,10 +167,11 @@ export class GnomeLayer {
             const frames = [];
             for (let f = 0; f < 4; f++) {
                 const fr = src.cfg.frames[row * 4 + f];
-                // Downscale to display height at load: 72
-                // full-res textures would cost ~28MB GPU.
+                // Downscale at load: 72 full-res textures would
+                // cost ~28MB GPU.
+                const refH = a < 4 ? fr.h : walkRefH;
                 frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
-                    Math.min(1, this._feetHeight() / fr.h)));
+                    Math.min(1, feetH / refH)));
             }
             perAction.push(frames);
         }
@@ -240,7 +258,7 @@ export class GnomeLayer {
 
         for (const g of this._gnomes) {
             const brain = g.brain;
-            this._resolveGround(g, alive, monX, monY);
+            this._resolveGround(g, alive, monX, monY, monW);
             // One shared world object: surfaceVelocity is the only
             // per-gnome field, set just before the step that reads
             // it (no allocations on the tick path).
@@ -250,7 +268,7 @@ export class GnomeLayer {
             if (state.toss > 0 && this._spawnFlake)
                 this._tossFlakes(g, state, monX, monY);
             if (brain._state === 'falling')
-                this._resolveFall(g, state, alive, monX, monY, monH);
+                this._resolveFall(g, state, alive, monX, monY, monW, monH);
             this._syncActor(g, state);
         }
         // Gone gnomes are NOT culled here: the director must see
@@ -316,6 +334,29 @@ export class GnomeLayer {
             totalSnow() {
                 return this.profile.totalSnow();
             },
+        };
+    }
+
+    /** The dock surface on the primary monitor, or null. */
+    _dockSurface(snapshot) {
+        const surfaces = snapshot.surfaces;
+        for (let i = 0; i < surfaces.length; i++) {
+            const s = surfaces[i];
+            if (s.kind === 'dock' && s.monitor === this._monitor)
+                return s;
+        }
+        return null;
+    }
+
+    /** Bare full-width panel ground at the dock's top edge. */
+    _panelGround(monW) {
+        return {
+            kind: 'panel',
+            width: monW,
+            heightAt: () => 0,
+            dig: () => 0,
+            addSnow: () => {},
+            totalSnow: () => 0,
         };
     }
 
@@ -388,7 +429,7 @@ export class GnomeLayer {
      * resolved from scratch in _resolveFall, and setGround during
      * a fall is the touchdown trigger.
      */
-    _resolveGround(g, alive, monX, monY) {
+    _resolveGround(g, alive, monX, monY, monW) {
         const brain = g.brain;
         const state = brain._state;
         if (state === 'gone' || state === 'falling')
@@ -396,6 +437,22 @@ export class GnomeLayer {
         const snapshot = this._snapshot;
         if (!alive) {
             brain.detached();
+            return;
+        }
+        if (g.id === PANEL_ID) {
+            // The panel line follows the dock's top edge while a
+            // dock exists; no dock, no panel - he drops.
+            const dock = this._dockSurface(snapshot);
+            if (!dock) {
+                brain.detached();
+                return;
+            }
+            const top = dock.y - monY;
+            if (top !== g.landingY) {
+                g.landingY = top;
+                brain.setGround(g.ground, top);
+            }
+            g.ground.width = monW;
             return;
         }
         const s = this._findSurface(snapshot, g.id);
@@ -425,10 +482,16 @@ export class GnomeLayer {
     /**
      * A falling gnome lands on the highest surface below his
      * position once the descent reaches it (setGround during a
-     * fall IS the touchdown, so it must not fire early). Nothing
-     * below and past the monitor bottom: he is gone.
+     * fall IS the touchdown, so it must not fire early). The
+     * panel line - full monitor width at the dock's top edge -
+     * catches him anywhere else at that height, per the spec's
+     * "if nothing is below, he lands on the panel if it exists";
+     * the dock itself is narrower than the screen, so without it
+     * a fall outside the dock's x-range would sail past a visible
+     * panel off the bottom (live-round finding). No dock and no
+     * surface: past the monitor bottom, he is gone.
      */
-    _resolveFall(g, state, alive, monX, monY, monH) {
+    _resolveFall(g, state, alive, monX, monY, monW, monH) {
         const brain = g.brain;
         if (!alive) {
             if (state.airborneY >= monH)
@@ -455,7 +518,9 @@ export class GnomeLayer {
                 best = s;
             }
         }
-        if (best) {
+        const dock = this._dockSurface(snapshot);
+        const panelTop = dock ? dock.y - monY : Infinity;
+        if (best && bestTop < panelTop) {
             const topLocal = best.y - monY;
             if (state.airborneY >= topLocal) {
                 const profile = snapshot.profileFor(best.id);
@@ -471,7 +536,17 @@ export class GnomeLayer {
             }
             return;
         }
-        if (state.airborneY >= monH)
+        if (dock && state.airborneY >= panelTop) {
+            const ground = this._panelGround(monW);
+            brain.setGround(ground, panelTop, gx - monX);
+            g.id = PANEL_ID;
+            g.ground = ground;
+            g.originX = 0;
+            g.landingY = panelTop;
+            g.lastW = monW;
+            return;
+        }
+        if (!dock && state.airborneY >= monH)
             brain.abort();
     }
 

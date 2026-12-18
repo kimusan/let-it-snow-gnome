@@ -38,3 +38,23 @@ above the monitor bottom.
   persistent snow (budget reset at every loop boundary); the
   budget now only refreshes when the weather actually flips
   since the action started.
+
+## v1.3 live round, first findings
+
+- Parachute sprites read tiny next to walking gnomes: the -2
+  sheets were scaled per-frame like the main sheet, and a
+  430px-tall parachute frame (canopy included) squeezed to the
+  48px feet line shrinks the gnome under the canopy to ~60% of
+  walking size. The character is drawn at one scale across both
+  sheets - the frame is taller only because of the canopy - so
+  the -2 sheet now scales by the walk row's height instead. The
+  canopy assembly renders ~1.7x the feet line; the gnome under
+  it matches walking size.
+- A gnome parachuted past the bottom panel off the screen: the
+  spec's "if nothing is below, he lands on the panel if it
+  exists" was implemented as surface-scan-else-gone, but the
+  dock is narrower than the screen, so a fall outside its x-range
+  had nothing to catch it. Falls now land on the full-width
+  panel line at the dock's top edge (bare: snow piles only on the
+  dock surface itself, which is a landable surface in its own
+  right); the line exists only while a dock does.
