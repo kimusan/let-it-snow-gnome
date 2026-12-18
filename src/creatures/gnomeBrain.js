@@ -4,7 +4,8 @@
 // tests are deterministic.
 
 // Sprite rows on the sheet: index = row.
-export const ACTIONS = ['walk', 'shovel', 'umbrella', 'sleep'];
+export const ACTIONS = ['walk', 'shovel', 'umbrella', 'sleep',
+    'parachute', 'hang-on'];
 
 const ACTION_FPS = 8; // sprite frames per second
 const FRAME_MS = 1000 / ACTION_FPS;
@@ -13,9 +14,26 @@ const FRAMES_PER_LOOP = 4;
 // and how far from the panel edges acting spots are chosen.
 // Exported: the glue uses it for arrival start positions.
 export const MARGIN = 80;
+// Digging: mass units removed per ms, dump distance in front of
+// the gnome, footprint half-width, toss cadence and share.
+const DIG_RATE_MS = 0.02;
+const DIG_HALF_W = 12;
+const DUMP_DIST = 34;
+const TOSS_EVERY_MS = 1500;
+const TOSS_SHARE = 0.15;
+// Relocation: spot under him is cleared below this height; a new
+// spot needs at least this much snow, searched within this range.
+const CLEARED_H = 1;
+const SNOWY_SPOT_H = 3;
+const RELOCATE_RANGE = 200;
+// Feet follow the pile surface, clamped so a walk over a ridge
+// reads as walking, not teleporting.
+export const FEET_MAX_STEP_PX = 20;
 
-function pickAction(snowing, random) {
-    if (snowing)
+function pickAction(snowing, groundHasSnow, random) {
+    // Shovel needs snow in the sky AND on the ground: mime-digging
+    // a bare panel is worse than napping (v1.3 ruling).
+    if (snowing && groundHasSnow)
         return ACTIONS.indexOf('shovel');
     // Umbrella (row 2) or sleep (row 3) - the sleep row already
     // contains the umbrella, so the split is cosmetic variety.
@@ -33,26 +51,76 @@ function pickLoops(action, random) {
 
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
-        speedPxPerSec }) {
+        ground, landingY = 0, speedPxPerSec }) {
         this.personality = personality;
         this._random = random;
         this._facing = facing;
-        this._panelWidth = panelWidth;
+        // v1.3: gnomes live on a ground (surface). The v1.2
+        // panelWidth param stays as a bare-ground shorthand.
+        this._ground = ground ?? {
+            kind: 'panel',
+            width: panelWidth,
+            heightAt: () => 0,
+            dig: () => 0,
+            addSnow: () => {},
+            totalSnow: () => 0,
+        };
+        this._landingY = landingY;
         this._speed = speedPxPerSec;
         this._state = 'entering';
         this._x = startX;
         // Acting spot: anywhere with margin from both edges.
         this._spot = MARGIN +
-            random.next() * Math.max(0, panelWidth - 2 * MARGIN);
+            random.next() * Math.max(0, this._ground.width - 2 * MARGIN);
         this._frame = 0;
         this._frameAcc = 0;
         this._action = null; // chosen on arrival
+        this._actionSnowing = false;
         this._loopsLeft = 0;
         this._loopFrame = 0;
         this._hidden = false;
+        // Digging bookkeeping: toss cadence and relocation walk.
+        this._tossAcc = 0;
+        this._relocateTo = null;
+        // Feet: stage y, smoothed toward the pile surface.
+        this._feetY = landingY;
         // Reused per-step result: no per-step allocations.
-        this._out = { x: 0, facing: 1, action: 0, frame: 0,
-            visible: true, done: false };
+        this._out = { x: 0, y: 0, facing: 1, action: 0, frame: 0,
+            visible: true, done: false, toss: 0 };
+    }
+
+    /** Glue re-anchors the gnome when its surface moves or a
+     * landing resolves to a new surface. */
+    setGround(ground, landingY) {
+        this._ground = ground;
+        this._landingY = landingY;
+        this._spot = Math.min(Math.max(this._spot, MARGIN),
+            Math.max(MARGIN, ground.width - MARGIN));
+        this._x = Math.min(Math.max(this._x, 0), ground.width);
+    }
+
+    _groundHasSnow() {
+        return this._ground.totalSnow() >= CLEARED_H;
+    }
+
+    /** Nearest-ish snowy spot within +-RELOCATE_RANGE of x: the
+     * highest of 10 samples at least SNOWY_SPOT_H tall. */
+    _pickSnowySpot() {
+        const w = this._ground.width;
+        let bestX = -1;
+        let bestH = SNOWY_SPOT_H - 1;
+        for (let i = 0; i < 10; i++) {
+            const x = this._x - RELOCATE_RANGE +
+                (i + 0.5) * 2 * RELOCATE_RANGE / 10;
+            if (x < MARGIN || x > w - MARGIN)
+                continue;
+            const h = this._ground.heightAt(x);
+            if (h > bestH) {
+                bestH = h;
+                bestX = x;
+            }
+        }
+        return bestX;
     }
 
     _walk(dtMs, target, speed) {
@@ -79,8 +147,46 @@ export class Gnome {
         return false;
     }
 
+    _digTick(dtMs, out) {
+        const g = this._ground;
+        // Ground cleared under his boots: relocate or wrap up.
+        if (g.heightAt(this._x) < CLEARED_H) {
+            if (this._relocateTo === null) {
+                const spot = this._pickSnowySpot();
+                if (spot < 0) {
+                    // Nothing left worth digging here: stint over.
+                    this._state = 'leaving';
+                    return;
+                }
+                this._relocateTo = spot;
+            }
+            // Stroll to the new spot; the loop budget is paused
+            // while relocating (it counts digging, not walking).
+            if (this._walk(dtMs, this._relocateTo, this._speed)) {
+                this._relocateTo = null;
+                this._spot = this._x;
+            }
+            return;
+        }
+        const moved = g.dig(this._x - DIG_HALF_W, this._x + DIG_HALF_W,
+            DIG_RATE_MS * dtMs);
+        this._tossAcc += dtMs;
+        let toss = 0;
+        if (moved > 0) {
+            if (this._tossAcc >= TOSS_EVERY_MS) {
+                this._tossAcc = 0;
+                toss = moved * TOSS_SHARE;
+            }
+            // Dump the diggings in front of him; the toss leaves
+            // as real particles instead (mass-conserving).
+            g.addSnow(this._x + this._facing * DUMP_DIST, moved - toss);
+        }
+        out.toss += toss;
+    }
+
     step(dtMs, world) {
         const out = this._out;
+        out.toss = 0;
         if (!world.masterEnabled || !world.creaturesEnabled) {
             // Gone for good: the director culls us, the glue
             // destroys the actor.
@@ -102,7 +208,9 @@ export class Gnome {
             }
             if (this._walk(dtMs, this._spot, this._speed)) {
                 this._state = 'acting';
-                this._action = pickAction(world.snowing, this._random);
+                this._relocateTo = null;
+                this._action = pickAction(world.snowing,
+                    this._groundHasSnow(), this._random);
                 this._actionSnowing = world.snowing;
                 this._loopsLeft = pickLoops(this._action, this._random);
                 this._loopFrame = 0;
@@ -117,6 +225,14 @@ export class Gnome {
                 this._state = 'leaving';
                 break;
             }
+            if (this._action === ACTIONS.indexOf('shovel')) {
+                this._digTick(dtMs, out);
+                if (this._state !== 'acting')
+                    break; // stint ended inside the dig tick
+                // Relocating suspends the loop countdown.
+                if (this._relocateTo !== null)
+                    break;
+            }
             if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
                 this._loopsLeft--;
                 if (this._loopsLeft <= 0) {
@@ -129,7 +245,8 @@ export class Gnome {
                 // forever while it keeps snowing).
                 if (world.snowing !== this._actionSnowing) {
                     this._actionSnowing = world.snowing;
-                    this._action = pickAction(world.snowing, this._random);
+                    this._action = pickAction(world.snowing,
+                        this._groundHasSnow(), this._random);
                     this._loopsLeft = pickLoops(this._action, this._random);
                 }
             }
@@ -137,7 +254,7 @@ export class Gnome {
         }
         case 'leaving': {
             const exitX = this._facing === 1
-                ? this._panelWidth + MARGIN : -MARGIN;
+                ? this._ground.width + MARGIN : -MARGIN;
             // Scurry: twice the stroll speed, so a slower idle walk
             // does not make departures drag (live-round tuning).
             if (this._walk(dtMs, exitX, this._speed * 2))
@@ -148,7 +265,18 @@ export class Gnome {
             break;
         }
 
+        // Feet: follow the pile surface (smoothed), except while
+        // airborne (falling states own y, coming in Task 4).
+        const targetY = this._landingY - this._ground.heightAt(this._x);
+        if (targetY > this._feetY + FEET_MAX_STEP_PX)
+            this._feetY += FEET_MAX_STEP_PX;
+        else if (targetY < this._feetY - FEET_MAX_STEP_PX)
+            this._feetY -= FEET_MAX_STEP_PX;
+        else
+            this._feetY = targetY;
+
         out.x = this._x;
+        out.y = this._feetY;
         out.facing = this._facing;
         // Never emit a null action: a gnome turned around during
         // entering reaches gone without ever acting, and the glue

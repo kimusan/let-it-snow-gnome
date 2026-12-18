@@ -1,10 +1,35 @@
 import { test, equal, ok } from './harness.js';
 import { Gnome, GnomeDirector, ACTIONS } from '../src/creatures/gnomeBrain.js';
+import { DepthProfile } from '../src/weather/accumulation.js';
 
 // Deterministic sequential random for tests.
 function seqRandom(...values) {
     let i = 0;
     return { next: () => values[i++ % values.length] };
+}
+
+// Bare ground of a given width: no snow ever (v1.2 panel tests).
+function bareGround(width) {
+    return {
+        kind: 'panel',
+        width,
+        heightAt: () => 0,
+        dig: () => 0,
+        addSnow: () => {},
+        totalSnow: () => 0,
+    };
+}
+
+// Scripted fake ground; heights is a value or a function of x.
+function fakeGround(width, heights) {
+    return {
+        kind: 'panel',
+        width,
+        heightAt: x => typeof heights === 'function' ? heights(x) : heights,
+        dig: (x0, x1, max) => Math.min(max, 100),
+        addSnow: () => {},
+        totalSnow: () => 100,
+    };
 }
 
 test('gnome walks in from the left edge to a spot, then acts', () => {
@@ -19,19 +44,23 @@ test('gnome walks in from the left edge to a spot, then acts', () => {
     ok(s.visible);
 });
 
-test('shovelling requires snow; not snowing picks umbrella or sleep', () => {
+test('shovelling requires snow in the sky and on the ground', () => {
     // First random 0.5 puts the spot at startX, so it arrives at
     // once and starts acting.
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    ground.addSnow(500, 20);
     const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0, 0),
-        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
     for (let i = 0; i < 100; i++)
         g.step(16, { active: false, snowing: true,
             masterEnabled: true, creaturesEnabled: true });
     ok(g._action === ACTIONS.indexOf('shovel'));
     const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0, 0),
-        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
     for (let i = 0; i < 100; i++)
-        g2.step(16, { active: false, snowing: false,
+        g2.step(16, { active: false, snowing: true,
             masterEnabled: true, creaturesEnabled: true });
     ok(g2._action === ACTIONS.indexOf('umbrella') ||
         g2._action === ACTIONS.indexOf('sleep'));
@@ -99,8 +128,11 @@ test('gnome walks off the far side and reports done', () => {
 test('shovelling runs for more loops than the other actions', () => {
     // First random 0.5 puts the spot at startX: immediate arrival.
     // Next random 0 pins the loop count at its minimum.
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    ground.addSnow(500, 50);
     const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
-        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
     g.step(16, { active: false, snowing: true,
         masterEnabled: true, creaturesEnabled: true });
     ok(g._action === ACTIONS.indexOf('shovel'));
@@ -205,4 +237,121 @@ test('departures list gnomes that finished', () => {
         population: [gone, present] });
     ok(r.departures.includes(gone));
     equal(r.departures.length, 1);
+});
+
+test('shovelling digs real mass and dumps it in front', () => {
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    ground.addSnow(500, 30);
+    const before = ground.totalSnow();
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.99),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    let tossTotal = 0;
+    let done = false;
+    for (let i = 0; i < 1200 && !done; i++) {
+        const s = g.step(125, { active: false, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+        tossTotal += s.toss;
+        done = s.done;
+    }
+    ok(done, `visit never ended (state=${g._state})`);
+    // Mass conserved minus what he tossed over his shoulder.
+    const now = ground.totalSnow();
+    ok(Math.abs(now - (before - tossTotal)) < 0.01,
+        `mass: before=${before} now=${now} tossed=${tossTotal}`);
+    // The spot under him is dug down; snow sits in front of him.
+    ok(ground.heightAt(500) < ground.heightAt(534) + 0.01 ||
+        ground.heightAt(534) > 0, 'dump in front');
+});
+
+test('digging to the bar re-locates the gnome to remaining snow', () => {
+    let dugOnce = false;
+    const ground = {
+        kind: 'panel',
+        width: 1000,
+        heightAt: x => {
+            if (!dugOnce && x >= 488 && x <= 512)
+                return 20;
+            if (x >= 640 && x <= 660)
+                return 5;
+            return 0;
+        },
+        dig: (x0, x1, max) => {
+            dugOnce = true;
+            return max;
+        },
+        addSnow: () => {},
+        totalSnow: () => 25,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.99),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    let moved = false;
+    for (let i = 0; i < 400 && !moved; i++) {
+        g.step(125, { active: false, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+        if (g._x > 600)
+            moved = true;
+    }
+    ok(moved, `never relocated (x=${g._x}, state=${g._state})`);
+    ok(g._action === ACTIONS.indexOf('shovel'));
+});
+
+test('ground emptied mid-stint does not crash and ends the visit', () => {
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    ground.addSnow(500, 40);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.99),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: true,
+        masterEnabled: true, creaturesEnabled: true });
+    ok(g._action === ACTIONS.indexOf('shovel'));
+    ground._columns.fill(0); // weather flip detached everything
+    let done = false;
+    let crashed = false;
+    try {
+        for (let i = 0; i < 1000 && !done; i++)
+            done = g.step(125, { active: false, snowing: true,
+                masterEnabled: true, creaturesEnabled: true }).done;
+    } catch (e) {
+        crashed = true;
+    }
+    ok(!crashed);
+    ok(done, `visit never ended (state=${g._state})`);
+});
+
+test('feet y follows pile height with smoothing', () => {
+    // A step in the ground: 10px pile left of 550, 60px right of it.
+    const ground = fakeGround(1000, x => x < 550 ? 10 : 60);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 700, facing: -1, ground, landingY: 100,
+        speedPxPerSec: 200 });
+    let lastY = g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true }).y;
+    let maxDelta = 0;
+    for (let i = 0; i < 40; i++) {
+        const s = g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+        maxDelta = Math.max(maxDelta, Math.abs(s.y - lastY));
+        lastY = s.y;
+    }
+    ok(maxDelta <= 20.01, `feet jumped ${maxDelta}px in one tick`);
+});
+
+test('step output stays valid on a ground through an interrupted visit', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    let bad = false;
+    let done = false;
+    for (let i = 0; i < 500 && !done; i++) {
+        const s = g.step(16, { active: true, snowing: true,
+            masterEnabled: true, creaturesEnabled: true });
+        if (typeof s.action !== 'number' || s.action < 0 ||
+            s.action >= ACTIONS.length || typeof s.y !== 'number')
+            bad = true;
+        done = s.done;
+    }
+    ok(done);
+    ok(!bad);
 });
