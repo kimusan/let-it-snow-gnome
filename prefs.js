@@ -53,6 +53,13 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         panelGroup.add(this._switchRow(settings, 'show-panel-icon', 'Panel icon',
             'Show a panel icon with the master switch, the current weather and preferences access'));
 
+        // --- Creatures ---
+        const creaturesGroup = new Adw.PreferencesGroup({ title: 'Creatures' });
+        page.add(creaturesGroup);
+
+        creaturesGroup.add(this._switchRow(settings, 'creatures-enabled', 'Gnomes',
+            'Small gnomes occasionally walk along the panel while the computer is idle'));
+
         // --- Interaction ---
         const interactGroup = new Adw.PreferencesGroup({ title: 'Interaction' });
         page.add(interactGroup);
