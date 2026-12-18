@@ -23,9 +23,21 @@ gnome-extensions enable let-it-snow@kim.schulz.dk
 
 ## Settings
 
-Open with `gnome-extensions prefs let-it-snow@kim.schulz.dk`. Available:
-weather type (snow/rain), intensity, wind strength and direction mode,
-gusts, collection on windows, shake-off, and fullscreen pause behavior.
+Open with `gnome-extensions prefs let-it-snow@kim.schulz.dk` (or from the
+panel icon). Available: weather type (snow/rain), intensity, wind strength
+and direction mode, gusts, collection on windows, shake-off, and fullscreen
+pause behavior.
+
+## Panel icon
+
+The panel shows a weather icon: the real condition in live mode (including
+cloudy or fog days, which the desktop does not simulate), the configured
+weather in manual mode. Its menu states the weather in words and carries
+the master switch — the same "Weather enabled" toggle as preferences, kept
+in sync — plus a Preferences item. The icon dims while weather is not
+rendering (clear sky, master switch off). The Panel group in preferences
+can hide the icon entirely; it returns when the setting is switched back
+on, with the master switch and weather readout intact.
 
 ## Live weather
 
