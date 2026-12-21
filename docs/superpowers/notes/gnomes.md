@@ -115,3 +115,22 @@ stretch now samples three looks out of six.
   digging still happens wherever real snow remains, e.g. the dock).
   The landing on a maximized window's top edge itself stays
   intended (exposed >=120px landable surface).
+
+## v1.4 (branch gnomes-v1.4)
+
+Design doc: `docs/superpowers/specs/2026-12-21-gnomes-v1.4-weather-moods-design.md`
+(plan: `docs/superpowers/plans/2026-12-21-gnomes-v1.4-weather-moods.md`).
+
+Authoritative character mapping (also in
+`docs/superpowers/notes/art-pipeline-v1.4.md`):
+
+- gnome1 Pip (blue), gnome2 Moss (green), gnome3 Brum (red),
+  gnome4 Tova (purple/pink), gnome5 Freja (turquoise, girl),
+  gnome6 Nils (yellow, boy).
+
+New in v1.4: weather-keyed walk variants (sunglasses, umbrella,
+wind-fighting Moss), mid-stroll kite and inside-out-umbrella
+splices, gust-blown hats (Pip/Freja, EWMA gust detection), the
+parasol re-gating ruling above, and mass-honest snowball fights
+with capped retaliation (pure module `src/creatures/snowball.js`;
+ACTIONS extended to 14, indices 0-5 unchanged).
