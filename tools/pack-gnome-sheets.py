@@ -60,17 +60,26 @@ ROW_SOURCES = [
 MANDATORY = {"", "-2"}
 
 
-def load_sheet(name):
-    """Open a src sheet and its slice JSON; None when missing."""
+def load_sheet(name, needed_frames):
+    """Open a src sheet and its slice JSON; None when missing or
+    structurally unusable (the plan's warn-and-omit path - a
+    truncated or key-less JSON must degrade, never crash the run
+    and take later personalities down with it)."""
     try:
         img = Image.open(SRC / f"{name}.png").convert("RGBA")
         cfg = json.loads((SRC / f"{name}.json").read_text())
-        if len(cfg["frames"]) < 4:
-            raise ValueError("fewer than 4 frames")
+        frames = cfg["frames"]
+        if len(frames) < needed_frames:
+            raise ValueError(f"{len(frames)} frames, needs {needed_frames}")
+        for fr in frames[:needed_frames]:
+            for k in ("x", "y", "w", "h"):
+                if not isinstance(fr[k], int) or fr[k] < 0 or \
+                        (k in ("w", "h") and fr[k] == 0):
+                    raise ValueError(f"bad frame field {k}")
         return img, cfg
     except FileNotFoundError:
         return None
-    except (ValueError, KeyError, json.JSONDecodeError) as e:
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError) as e:
         print(f"  WARNING: {name}: unusable ({e})", file=sys.stderr)
         return None
 
@@ -85,7 +94,11 @@ def main():
     for p in range(1, 7):
         sheets = {}
         for suffix in ["", "-2", "-3", "-4", "-5"]:
-            sheet = load_sheet(f"gnome{p}{suffix}")
+            # Frames this sheet must supply: 4 per row it feeds.
+            needed = 4 * (4 if suffix == "" else
+                          2 if suffix == "-2" else
+                          3 if suffix == "-4" else 1)
+            sheet = load_sheet(f"gnome{p}{suffix}", needed)
             if sheet is None:
                 if suffix in MANDATORY:
                     print(f"gnome{p}: mandatory sheet {suffix or 'main'} "
@@ -122,10 +135,15 @@ def main():
             rows.append((a, frames))
 
         if not rows or rows[0][0] != 0:
+            # Belt-and-braces: unreachable today (main is mandatory
+            # and action 0 is its first row) but catches future
+            # ROW_SOURCES edits that drop the walk row.
             sys.exit(f"gnome{p}: no walk row - cannot pack")
 
-        # Layout: 4 columns per row, column width = widest frame in
-        # the row, row height = tallest; rows stacked in order.
+        # Layout: rows stacked in order; frames in each row packed
+        # tightly left to right (bottom-aligned), the row's height
+        # being its tallest frame. Rects are recorded, so nothing
+        # downstream assumes column alignment.
         ys = []
         y = 0
         for _, frames in rows:

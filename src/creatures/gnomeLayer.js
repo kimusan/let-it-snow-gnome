@@ -237,13 +237,18 @@ export class GnomeLayer {
         // truth for which actions have art - a row the packer
         // omitted (optional source sheet missing) leaves that
         // action without textures and the availability mask drops
-        // it, so the feature degrades per action. Rows 0-5 (main
-        // and -2 sources) keep v1.3 per-frame scaling - a frame is
-        // taller only because something towers over the gnome
-        // (parachute canopy, hang-on pose) and the shipped look
-        // scales by the frame itself. Auxiliary rows (6-13) are
-        // baked to walk scale, so they scale by the packed walk
-        // row's height only.
+        // it, so the feature degrades per action. Main-sheet rows
+        // 0-3 keep v1.3 per-frame scaling (the shipped look:
+        // walk/shovel/umbrella/sleep frames vary a little in
+        // height and are scaled by their own height). EVERYTHING
+        // packed from the auxiliary sheets - parachute and hang-on
+        // included - scales by the walk reference only: a frame
+        // is taller because something towers over the gnome
+        // (canopy, hang-on pose), and scaling a 430px parachute
+        // frame by its own height would shrink the gnome under
+        // the canopy to ~60% of his walking size (the v1.3
+        // shrunken-canopy bug, fixed once by ruling and
+        // regressed once by a wrong plan line - review C1).
         const packed = this._openPacked(dir, p);
         let walkRefH = 0;
         for (let f = 0; f < 4; f++)
@@ -266,7 +271,7 @@ export class GnomeLayer {
                 // Downscale at load: full-res textures across six
                 // personalities would cost tens of MB of GPU
                 // memory.
-                const refH = a <= 5 ? fr.h : walkRefH;
+                const refH = a <= 3 ? fr.h : walkRefH;
                 frames.push(premultiplyCopy(packed.img, fr.x, fr.y,
                     fr.w, fr.h, Math.min(1, feetH / refH)));
             }
@@ -288,7 +293,10 @@ export class GnomeLayer {
         const base = GLib.build_filenamev(
             [dir, ...PACKED_DIR, `gnome${p + 1}`]);
         const img = GdkPixbuf.Pixbuf.new_from_file(`${base}.png`);
-        const cfg = JSON.parse(GLib.file_get_contents(`${base}.json`)[1]);
+        // TextDecoder, not JSON.parse-on-bytes: the byte array's
+        // implicit toString is a GJS extension, not portable JS.
+        const bytes = GLib.file_get_contents(`${base}.json`)[1];
+        const cfg = JSON.parse(new TextDecoder().decode(bytes));
         return { img, cfg };
     }
 

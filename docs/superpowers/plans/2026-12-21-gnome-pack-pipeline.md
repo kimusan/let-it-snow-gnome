@@ -149,7 +149,7 @@ Re-delivered art is re-packed by rerunning the tool."
 
 - [ ] **Step 2: Run the suite — the new test passes against Task 3's output (it validates the pack, not the loader); then rewrite the loader and keep it green**
 
-Loader: `_openPacked(dir, p)` reads `gnomes/packed/gnomeN.{png,json}` (try/catch → personality dropped with a warn). `walkRefH` = mean height of row 0's frames. Per action a: `i = cfg.rows.indexOf(a)`; missing → null slot; present → 4 frames, downscale `min(1, feetH / (a <= 5 ? fr.h : walkRefH))` — main rows (a ≤ 5, from the main/-2 sheets) keep per-frame scaling, auxiliary rows the walk reference. Delete `SHEET_ROWS`, `SHEET_SCALE`, the five-file open logic, and `_tryOpenSheet`. `_spawnArrival` and the ball wiring read the same texture table — no other call sites change.
+Loader: `_openPacked(dir, p)` reads `gnomes/packed/gnomeN.{png,json}` (try/catch → personality dropped with a warn). `walkRefH` = mean height of row 0's frames. Per action a: `i = cfg.rows.indexOf(a)`; missing → null slot; present → 4 frames, downscale `min(1, feetH / (a <= 3 ? fr.h : walkRefH))` — main-sheet rows 0-3 keep per-frame scaling (the actual v1.3 look); everything from the -2/-3/-4/-5 sheets (parachute and hang-on included) scales by the walk reference only — per-frame scaling there reintroduces the shrunken-canopy bug (review C1 corrected this plan's earlier `a <= 5`, which faithfully shipped the regression). Delete `SHEET_ROWS`, `SHEET_SCALE`, the five-file open logic, and `_tryOpenSheet`. `_spawnArrival` and the ball wiring read the same texture table — no other call sites change.
 
 - [ ] **Step 3: Suite ×3 PASS; glue syntax check clean**
 

@@ -15,6 +15,17 @@ function readPack(n) {
     return JSON.parse(new TextDecoder().decode(bytes));
 }
 
+function pngSize(n) {
+    // PNG IHDR: 8-byte signature, then length/type, then width
+    // and height as big-endian u32 at bytes 16..23.
+    const [, bytes] = GLib.file_get_contents(`gnomes/packed/gnome${n}.png`);
+    const w = (bytes[16] << 24) | (bytes[17] << 16) |
+        (bytes[18] << 8) | bytes[19];
+    const h = (bytes[20] << 24) | (bytes[21] << 16) |
+        (bytes[22] << 8) | bytes[23];
+    return { w, h };
+}
+
 test('every packed gnome file is structurally valid', () => {
     for (let n = 1; n <= 6; n++) {
         const pk = readPack(n);
@@ -40,6 +51,13 @@ test('every packed gnome file is structurally valid', () => {
             ok(fr.x + fr.w <= pk.canvas.w, `gnome${n} frame inside canvas`);
             ok(fr.y + fr.h <= pk.canvas.h, `gnome${n} frame inside canvas`);
         }
+        // The PNG must match the JSON's canvas: a stale file from
+        // an out-of-date pack run must fail here, not crop
+        // garbage at runtime.
+        const png = pngSize(n);
+        equal(png.w, pk.canvas.w, `gnome${n} PNG width matches canvas`);
+        equal(png.h, pk.canvas.h, `gnome${n} PNG height matches canvas`);
+
         // The walk row defines the runtime scale reference; it
         // must have real content, not degenerate 1px frames.
         for (let f = 0; f < 4; f++)
