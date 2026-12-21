@@ -7,7 +7,7 @@ import { shakeIntensity } from './shakeoff.js';
 
 // Spawn rate (particles per second) at a 1920 px wide spawn rect,
 // scaled by actual width. Tuning constants; watchdog caps the total.
-const INTENSITY_SPAWNS_PER_SEC = { light: 10, medium: 40, heavy: 120 };
+const INTENSITY_SPAWNS_PER_SEC = { light: 10, medium: 40, heavy: 150 };
 const REFERENCE_WIDTH = 1920;
 // How much depth one landing adds to a profile column (px).
 const SNOW_PER_FLAKE = 1.0;
