@@ -168,6 +168,19 @@ export function pickLanding(candidates, random) {
     return candidates[candidates.length - 1];
 }
 
+/**
+ * Arrival weight for a surface carrying `snow` mass: raw pile mass
+ * made dry windows weight 1 against piled surfaces in the hundreds,
+ * so they almost never won an arrival (live-round finding). The
+ * snow bonus is damped to a 5x cap so dry windows still receive
+ * parachute visits.
+ */
+export function landingWeight(snow) {
+    return Number.isFinite(snow) && snow > 0
+        ? 1 + Math.min(4, snow / 40)
+        : 1;
+}
+
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
         ground, landingY = 0, speedPxPerSec,

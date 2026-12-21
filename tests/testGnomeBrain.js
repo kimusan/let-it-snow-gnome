@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { Gnome, GnomeDirector, ACTIONS, makePeakTracker, pickLanding } from '../src/creatures/gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, makePeakTracker, pickLanding, landingWeight } from '../src/creatures/gnomeBrain.js';
 import { DepthProfile } from '../src/weather/accumulation.js';
 
 // Deterministic sequential random for tests.
@@ -569,6 +569,15 @@ test('pickLanding is snow-biased and tolerates empty lists', () => {
     const dry = [{ id: 'x', weight: 1 }, { id: 'y', weight: 1 }];
     equal(pickLanding(dry, seqRandom(0.9)).id, 'y');
     equal(pickLanding([], seqRandom(0.5)), null);
+});
+
+test('landingWeight damps the pile bias', () => {
+    equal(landingWeight(0), 1, 'dry floor');
+    equal(landingWeight(40), 2, 'light pile doubles the odds');
+    equal(landingWeight(80), 3, 'grows with the pile');
+    equal(landingWeight(160), 5, 'caps at 5x');
+    equal(landingWeight(10000), 5, 'a huge pile still caps at 5x');
+    ok(landingWeight(200) >= landingWeight(199), 'monotone');
 });
 
 test('abort force-gones a gnome for the director to cull', () => {
