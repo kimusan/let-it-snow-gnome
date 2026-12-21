@@ -746,3 +746,71 @@ test('a resize during stepOff re-clamps the edge target', () => {
         dig: () => 0, addSnow: () => {}, totalSnow: () => 0 }, 100);
     ok(g._stepOffTarget <= 300, `target re-clamped (${g._stepOffTarget})`);
 });
+
+// v1.4: the action table grows to 14 with shipped indices preserved.
+test('ACTIONS extends to 14 with indices 0-5 unchanged', () => {
+    const names = ['walk', 'shovel', 'umbrella', 'sleep',
+        'parachute', 'hang-on'];
+    equal(ACTIONS.length, 14);
+    for (let i = 0; i < 6; i++)
+        equal(ACTIONS[i], names[i], `ACTIONS[${i}]`);
+    equal(ACTIONS.indexOf('sunglasses-walk'), 6);
+    equal(ACTIONS.indexOf('umbrella-walk'), 7);
+    equal(ACTIONS.indexOf('wind-walk'), 8);
+    equal(ACTIONS.indexOf('hat-sequence'), 9);
+    equal(ACTIONS.indexOf('kite'), 10);
+    equal(ACTIONS.indexOf('inside-out'), 11);
+    equal(ACTIONS.indexOf('snowball-throw'), 12);
+    equal(ACTIONS.indexOf('hit-face'), 13);
+});
+
+test('a gnome without the new sheets emits plain walk in rain', () => {
+    const old = new Gnome({ personality: 0, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60,
+        actions: [0, 1, 2, 3, 4, 5] });
+    const s = old.step(500, { active: false, snowing: false, rain: true,
+        masterEnabled: true, creaturesEnabled: true });
+    equal(s.action, ACTIONS.indexOf('walk'));
+});
+
+test('personality-only actions are masked per personality', () => {
+    const all = ACTIONS.map((_, i) => i);
+    const check = (personality, name, expected) => {
+        const g = new Gnome({ personality, random: seqRandom(0.5),
+            startX: 0, facing: 1, panelWidth: 1000, speedPxPerSec: 60,
+            actions: all.slice() });
+        equal(g._hasAction(ACTIONS.indexOf(name)), expected,
+            `personality ${personality} ${name}`);
+    };
+    // wind-walk: Moss (gnome2, personality 1) only.
+    check(1, 'wind-walk', true);
+    check(0, 'wind-walk', false);
+    check(4, 'wind-walk', false);
+    // inside-out: Brum and Tova (gnome3/4, personalities 2/3).
+    check(2, 'inside-out', true);
+    check(3, 'inside-out', true);
+    check(0, 'inside-out', false);
+    check(5, 'inside-out', false);
+    // hat-sequence: Pip and Freja (gnome1/5, personalities 0/4).
+    check(0, 'hat-sequence', true);
+    check(4, 'hat-sequence', true);
+    check(1, 'hat-sequence', false);
+    check(5, 'hat-sequence', false);
+    // kite: Nils (gnome6, personality 5) only.
+    check(5, 'kite', true);
+    check(4, 'kite', false);
+    check(0, 'kite', false);
+    // Shared actions are never masked by personality.
+    check(0, 'sunglasses-walk', true);
+    check(5, 'snowball-throw', true);
+    check(3, 'hit-face', true);
+    // A restricted mask keeps only what it was given (minus
+    // personality rules): walk is always available.
+    const limited = new Gnome({ personality: 1, random: seqRandom(0.5),
+        startX: 0, facing: 1, panelWidth: 1000, speedPxPerSec: 60,
+        actions: [0, 6] });
+    ok(limited._hasAction(0));
+    ok(limited._hasAction(6));
+    ok(!limited._hasAction(8)); // not offered
+    ok(!limited._hasAction(12)); // not offered
+});

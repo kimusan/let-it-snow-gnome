@@ -3,9 +3,22 @@
 // panel visit. All decisions go through the injectable random so
 // tests are deterministic.
 
-// Sprite rows on the sheet: index = row.
+// Sprite rows on the sheet: index = row. v1.4 extends the table to
+// 14 actions; shipped indices 0-5 keep their meanings (review C1:
+// the glue indexes its texture table with these values).
 export const ACTIONS = ['walk', 'shovel', 'umbrella', 'sleep',
-    'parachute', 'hang-on'];
+    'parachute', 'hang-on', 'sunglasses-walk', 'umbrella-walk',
+    'wind-walk', 'hat-sequence', 'kite', 'inside-out',
+    'snowball-throw', 'hit-face'];
+
+// Actions only some personalities have art for: index -> allowed
+// personalities. Everything else is all-personalities.
+const PERSONALITY_ONLY = {
+    [ACTIONS.indexOf('wind-walk')]: [1],        // Moss
+    [ACTIONS.indexOf('inside-out')]: [2, 3],    // Brum, Tova
+    [ACTIONS.indexOf('hat-sequence')]: [0, 4],  // Pip, Freja
+    [ACTIONS.indexOf('kite')]: [5],             // Nils
+};
 
 const ACTION_FPS = 8; // sprite frames per second
 const FRAME_MS = 1000 / ACTION_FPS;
@@ -85,10 +98,19 @@ export function pickLanding(candidates, random) {
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
         ground, landingY = 0, speedPxPerSec,
-        airborne = false, dropX = 0, dropFromY = 0 }) {
+        airborne = false, dropX = 0, dropFromY = 0,
+        actions = null }) {
         this.personality = personality;
         this._random = random;
         this._facing = facing;
+        // Available actions: the offered set (what the personality
+        // has textures for, from the glue) minus the per-personality
+        // rules. The brain never emits an action outside this mask.
+        this._avail = new Set(actions ?? ACTIONS.map((_, i) => i));
+        for (const [a, allowed] of Object.entries(PERSONALITY_ONLY)) {
+            if (!allowed.includes(personality))
+                this._avail.delete(Number(a));
+        }
         // v1.3: gnomes live on a ground (surface). The v1.2
         // panelWidth param stays as a bare-ground shorthand.
         this._ground = ground ?? {
@@ -203,6 +225,12 @@ export class Gnome {
 
     _groundHasSnow() {
         return this._ground.totalSnow() >= CLEARED_H;
+    }
+
+    /** Action-mask lookup: false means no textures / not this
+     * personality's move - every selection goes through it. */
+    _hasAction(a) {
+        return this._avail.has(a);
     }
 
     /** Nearest-ish snowy spot within +-RELOCATE_RANGE of x: the

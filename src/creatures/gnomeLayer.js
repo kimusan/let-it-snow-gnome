@@ -8,7 +8,7 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding }
+import { Gnome, GnomeDirector, MARGIN, pickLanding }
     from './gnomeBrain.js';
 import { SafeTicker } from '../watchdog.js';
 
@@ -47,6 +47,26 @@ const PERSONALITY_SCALE = [1, 1, 1, 1, 0.7, 0.7];
 const TOSS_FLAKES = 3;
 const TOSS_VX = [40, 100];
 const TOSS_VY = [-200, -80];
+// Which sheet and row holds each action's 4 frames; the index IS
+// the ACTIONS index (gnomeBrain.js). 'main' = gnomeN.png, the
+// strings are the auxiliary sheet suffixes.
+const SHEET_ROWS = [
+    { sheet: 'main', row: 0 },  // walk
+    { sheet: 'main', row: 1 },  // shovel
+    { sheet: 'main', row: 2 },  // umbrella
+    { sheet: 'main', row: 3 },  // sleep
+    { sheet: '-2', row: 0 },    // parachute
+    { sheet: '-2', row: 1 },    // hang-on
+    { sheet: '-4', row: 0 },    // sunglasses-walk
+    { sheet: '-4', row: 1 },    // umbrella-walk
+    { sheet: '-3', row: 0 },    // wind-walk
+    { sheet: '-3', row: 0 },    // hat-sequence
+    { sheet: '-3', row: 0 },    // kite
+    { sheet: '-3', row: 0 },    // inside-out
+    { sheet: '-4', row: 2 },    // snowball-throw
+    { sheet: '-5', row: 0 },    // hit-face
+];
+
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
 const _MathRandom = {
@@ -156,6 +176,7 @@ export class GnomeLayer {
         // sheet must not kill the whole feature - the director's
         // arrivals for that personality are dropped instead.
         const textures = [];
+        this._avail = [];
         for (let p = 0; p < PERSONALITY_SCALE.length; p++) {
             try {
                 textures.push(this._loadPersonality(this._dir, p));
@@ -163,46 +184,73 @@ export class GnomeLayer {
                 console.warn(`[let-it-snow] gnomes: gnome${p + 1} ` +
                     `texture load failed: ${e.message}`);
                 textures.push(null);
+                this._avail.push(null);
             }
         }
         return textures;
     }
 
     _loadPersonality(dir, p) {
-        // Two sheets per personality: actions 0-3 (walk, shovel,
-        // umbrella, sleep) are rows of the 4x4 main sheet; actions
-        // 4-5 (parachute, hang-on) are rows 0-1 of the 4x2 -2
-        // sheet. The character is drawn at one scale across both
-        // sheets - a parachute frame is taller only because the
-        // canopy towers over the gnome - so the -2 sheet scales by
-        // the WALK row's height, not each frame's own height:
-        // scaling a 430px parachute frame to the 48px feet line
-        // would shrink the gnome under the canopy to ~60% of his
-        // walking size (live-round finding). The walk reference
-        // keeps him walk-sized everywhere; the canopy just adds
-        // height above.
+        // Five sheet families per personality, each action's 4
+        // frames addressed by SHEET_ROWS. The main sheet and -2
+        // are mandatory (a missing one fails the personality, as
+        // in v1.3); -3/-4/-5 are optional - a missing one leaves
+        // its actions without textures (null slots) and the
+        // availability mask drops them, so the feature degrades
+        // per personality instead of dying (review M1).
+        //
+        // The character is drawn at one scale across the auxiliary
+        // sheets - a frame is taller only because something towers
+        // over the gnome (parachute canopy, hat in mid-air,
+        // umbrella overhead, kite) - so -2/-3/-4/-5 scale by the
+        // MAIN sheet's walk-row height, not each frame's own
+        // height: scaling a 430px parachute frame to the 48px feet
+        // line would shrink the gnome under the canopy to ~60% of
+        // his walking size (live-round finding). Main-sheet rows
+        // keep v1.3's per-frame scaling (the shipped look).
         const main = this._openSheet(dir, `gnome${p + 1}`);
-        const extra = this._openSheet(dir, `gnome${p + 1}-2`);
+        const sheets = {
+            main,
+            '-2': this._openSheet(dir, `gnome${p + 1}-2`),
+        };
+        for (const suffix of ['-3', '-4', '-5']) {
+            const s = this._tryOpenSheet(dir, `gnome${p + 1}${suffix}`);
+            if (!s)
+                console.warn(`[let-it-snow] gnomes: gnome${p + 1}` +
+                    `${suffix} sheet unavailable - its actions degrade`);
+            sheets[suffix] = s;
+        }
         let walkRefH = 0;
         for (let f = 0; f < 4; f++)
             walkRefH += main.cfg.frames[f].h;
         walkRefH = Math.max(1, walkRefH / 4);
         const feetH = this._feetHeight() * PERSONALITY_SCALE[p];
         const perAction = [];
-        for (let a = 0; a < ACTIONS.length; a++) {
-            const src = a < 4 ? main : extra;
-            const row = a < 4 ? a : a - 4;
+        const avail = [];
+        for (let a = 0; a < SHEET_ROWS.length; a++) {
+            const { sheet, row } = SHEET_ROWS[a];
+            const src = sheets[sheet];
+            if (!src) {
+                perAction.push(null);
+                continue;
+            }
             const frames = [];
             for (let f = 0; f < 4; f++) {
                 const fr = src.cfg.frames[row * 4 + f];
-                // Downscale at load: 144 full-res textures (six
-                // personalities) would cost ~56MB GPU.
-                const refH = a < 4 ? fr.h : walkRefH;
+                // Downscale at load: full-res textures across six
+                // personalities would cost tens of MB of GPU
+                // memory.
+                const refH = sheet === 'main' ? fr.h : walkRefH;
                 frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
                     Math.min(1, feetH / refH)));
             }
             perAction.push(frames);
+            avail.push(a);
         }
+        // Side table for _spawnArrival: which actions this
+        // personality actually has textures for. The brain
+        // intersects it with its per-personality rules.
+        this._avail[p] = avail;
         return perAction;
     }
 
@@ -212,6 +260,15 @@ export class GnomeLayer {
         const cfg = JSON.parse(GLib.file_get_contents(GLib.build_filenamev(
             [dir, 'gnomes', `${name}.json`]))[1]);
         return { img, cfg };
+    }
+
+    /** Optional sheet open: null instead of a throw. */
+    _tryOpenSheet(dir, name) {
+        try {
+            return this._openSheet(dir, name);
+        } catch (e) {
+            return null;
+        }
     }
 
     _feetHeight() {
@@ -466,7 +523,8 @@ export class GnomeLayer {
             random: this._random, facing,
             airborne: true, dropX, dropFromY: 0,
             landingY: cand.y - monY, ground,
-            speedPxPerSec: SPEED_PX_PER_SEC });
+            speedPxPerSec: SPEED_PX_PER_SEC,
+            actions: this._avail[personality] });
         const actor = new Clutter.Actor({ reactive: false });
         actor.set_content(this._textures[personality][4][0].image);
         actor.set_size(this._textures[personality][4][0].w,
