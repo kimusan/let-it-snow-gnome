@@ -83,6 +83,10 @@ const THROW_T_MAX = 1.0;
 const THROW_HAND_H = 40; // release height above the feet
 const JOY_VX = [150, 250];
 const JOY_VY = [-350, -250];
+// Hit reaction: one loop of the hit-face row, facing the thrower,
+// then a retaliation roll (high but not certain - sometimes he
+// just takes it, which is funnier).
+const RETALIATE_P = 0.75;
 
 import { solveThrow } from './snowball.js';
 
@@ -211,6 +215,10 @@ export class Gnome {
         // third; see hitBy, task 6).
         this._throwsLeft = 2;
         this._releasedThisLoop = false;
+        // Hit reaction state (snowball to the face).
+        this._hitActive = false;
+        this._hitFromX = 0;
+        this._hitFramesLeft = 0;
         // Feet: stage y, smoothed toward the pile surface.
         this._feetY = landingY;
         // Airborne: parachute descent, sway clock and landing
@@ -299,6 +307,58 @@ export class Gnome {
     abort() {
         this._state = 'gone';
         this._hidden = true;
+    }
+
+    /** A snowball to the face (glue-called; fromX is the thrower's
+     * position in this gnome's surface-local frame). Grounded
+     * gnomes play the hit-face row once, turned toward the thrower
+     * for the whole row so the smile-or-glare ending lands on him,
+     * then resume where they left off - usually throwing back. */
+    hitBy(fromX) {
+        if (this._state === 'gone' || this._state === 'parachuting' ||
+            this._state === 'falling' || this._hanging ||
+            this._hatActive || this._hitActive)
+            return;
+        if (!this._hasAction(ACTIONS.indexOf('hit-face')))
+            return;
+        this._hitActive = true;
+        this._hitFromX = fromX;
+        // Face where the ball came from; held until the row ends.
+        this._facing = Math.sign(fromX - this._x) || this._facing;
+        this._overlay = 0; // a splice cancels for the reaction
+        this._overlayFramesLeft = 0;
+        this._hitFramesLeft = 4; // exactly one loop
+        this._frame = 0;
+        this._loopFrame = 0;
+    }
+
+    /** After a hit: usually throw one back, if there is snow to
+     * make one and no user activity. A spent budget gets a single
+     * retaliator ball (an exchange caps at three per visit). */
+    _retaliateIfWilling(world) {
+        if (world.active)
+            return;
+        if (this._state !== 'acting')
+            return; // leaving/entering victims just carry on
+        if (!this._hasAction(ACTIONS.indexOf('snowball-throw')))
+            return;
+        if (!this._groundHasSnow())
+            return; // nothing to make a ball from
+        if (this._random.next() >= RETALIATE_P)
+            return; // he just takes it
+        if (this._throwsLeft <= 0)
+            this._throwsLeft = 1; // the retaliator grant
+        if (this._throwsLeft <= 0)
+            return;
+        this._action = ACTIONS.indexOf('snowball-throw');
+        this._loopsLeft = 1;
+        // The frame advance already ran this tick; loopFrame 0
+        // would trip the boundary check below in the SAME tick and
+        // end the stint before the release frame is ever reached.
+        this._loopFrame = 1;
+        this._frame = 0;
+        this._releasedThisLoop = false;
+        this._actionSnowing = world.snowing;
     }
 
     _groundHasSnow() {
@@ -574,7 +634,8 @@ export class Gnome {
             // (entering or acting) whose personality has the row.
             // The hat preempts the state machine; the interrupted
             // state's fields are untouched and resume by themselves.
-            if (!this._hatActive && !this._hatDone && gustSpike &&
+            if (!this._hatActive && !this._hitActive && !this._hatDone &&
+                gustSpike &&
                 (this._state === 'entering' ||
                     this._state === 'acting') &&
                 this._hasAction(ACTIONS.indexOf('hat-sequence'))) {
@@ -614,7 +675,21 @@ export class Gnome {
                         this._hatFramesLeft--;
                 }
             }
-            if (!this._hatActive) {
+            if (this._hitActive) {
+                if (world.active && boundary) {
+                    // Activity ends the reaction early; the switch
+                    // below wraps the visit up like any interrupt.
+                    this._hitActive = false;
+                } else if (this._hitFramesLeft <= 0) {
+                    // The final frame was shown last tick: end the
+                    // reaction, maybe throw one back.
+                    this._hitActive = false;
+                    this._retaliateIfWilling(world);
+                } else if (boundary) {
+                    this._hitFramesLeft--;
+                }
+            }
+            if (!this._hatActive && !this._hitActive) {
             switch (this._state) {
             case 'parachuting': {
                 this._airTime += dtMs;
@@ -833,6 +908,9 @@ export class Gnome {
             out.frame = this._frame;
         } else if (this._hatActive) {
             out.action = ACTIONS.indexOf('hat-sequence');
+            out.frame = this._frame;
+        } else if (this._hitActive) {
+            out.action = ACTIONS.indexOf('hit-face');
             out.frame = this._frame;
         } else if (this._overlay !== 0) {
             out.action = this._overlay;

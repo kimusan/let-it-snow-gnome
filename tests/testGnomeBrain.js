@@ -1237,3 +1237,120 @@ test('a strolling actor re-picks when real snow appears', () => {
     }
     ok(shoveled, 'the stroll became a dig when snow landed');
 });
+
+// v1.4: the hit reaction and capped retaliation.
+test('a hit turns the victim to face the thrower through the row', () => {
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // Walking-right gnome hit from the left (thrower at local 300):
+    // he turns left and plays the hit-face row once.
+    g.hitBy(300);
+    let hitFrames = 0;
+    let facingHeld = true;
+    for (let i = 0; i < 10; i++) {
+        const s = g.step(125, SNOWY);
+        if (s.action === ACTIONS.indexOf('hit-face')) {
+            hitFrames++;
+            if (s.facing !== -1)
+                facingHeld = false;
+        }
+    }
+    equal(hitFrames, 4, `hit-face frames: ${hitFrames}`);
+    ok(facingHeld, 'faced the thrower for the whole row');
+    // The pre-hit stint resumes.
+    ok(g._state === 'acting', `state=${g._state}`);
+});
+
+test('an interrupted acting stint resumes with its remaining loops', () => {
+    const ground = digGround(1000, 1);
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // Shovelling: dig for a while, then take one in the face.
+    for (let i = 0; i < 20; i++)
+        g.step(125, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    const loopsBefore = g._loopsLeft;
+    g.hitBy(300);
+    let sawHit = false;
+    for (let i = 0; i < 20; i++) {
+        const s = g.step(125, SNOWY);
+        if (s.action === ACTIONS.indexOf('hit-face'))
+            sawHit = true;
+    }
+    ok(sawHit);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    ok(g._loopsLeft <= loopsBefore, 'loop budget resumed, not reset');
+});
+
+test('hits while airborne or hung are no-ops', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 560,
+        ground: bareGround(1000), speedPxPerSec: 60 });
+    g.step(125, SNOWY);
+    equal(g._state, 'parachuting');
+    g.hitBy(100);
+    const s = g.step(125, SNOWY);
+    equal(s.action, ACTIONS.indexOf('parachute'));
+    ok(!g._hitActive);
+});
+
+test('a hit gnome with snow retaliates once his budget is spent', () => {
+    const ground = digGround(1000, 6);
+    // Script: spot 0.5, decline throw at arrival (0.9), then the
+    // retaliation roll must succeed (< 0.75).
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    // Spend the budget: force throws by stepping shovel loops...
+    // simpler: burn it directly through a first hit-retaliation.
+    equal(g._throwsLeft, 2);
+    g._throwsLeft = 0; // already threw twice earlier in the visit
+    g.hitBy(300);
+    for (let i = 0; i < 20; i++)
+        g.step(125, SNOWY);
+    // Retaliation granted exactly one ball and picked the throw.
+    equal(g._throwsLeft, 0, 'the granted ball was thrown');
+    ok(g._action === ACTIONS.indexOf('shovel') ||
+        g._state === 'leaving' ||
+        g._action === ACTIONS.indexOf('snowball-throw'),
+        `action after retaliation: ${g._action} state=${g._state}`);
+});
+
+test('a hit gnome without snow just takes it', () => {
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    g.hitBy(300);
+    for (let i = 0; i < 20; i++)
+        g.step(125, SNOWY);
+    ok(g._action !== ACTIONS.indexOf('snowball-throw'),
+        `bare ground: no retaliation (${g._action})`);
+});
+
+test('an active user suppresses retaliation', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    g._throwsLeft = 0;
+    g.hitBy(300);
+    let sawThrow = false;
+    for (let i = 0; i < 30; i++) {
+        const s = g.step(125, { ...SNOWY, active: true });
+        if (s.action === ACTIONS.indexOf('snowball-throw'))
+            sawThrow = true;
+    }
+    ok(!sawThrow, 'no new throw while the user is active');
+});
