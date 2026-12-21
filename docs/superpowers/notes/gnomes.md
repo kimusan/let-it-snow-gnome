@@ -106,10 +106,12 @@ stretch now samples three looks out of six.
 
 ## v1.3 (released), user observation Dec 21 2026
 
-- With a maximized window filling the desktop, gnomes still
-  parachute in and land on the maximized window's top edge; in
-  rain they nap under an umbrella there (or unfold it several
-  times). Confirmed INTENDED: an exposed >=120px top is a landable
-  surface (the no-dock window-tops rule) and rain action picks are
-  umbrella/sleep by design. If maximized-window tops should not be
-  landing spots, that is a design change for a future stage.
+- With a maximized window filling the desktop, gnomes parachute
+  onto its top edge; with manual snow on and no snow reaching that
+  top, they unfolded the umbrella and napped. SUPERSEDED same day:
+  the umbrella+sleep rows are a garden parasol for SUNNY days, not
+  snow/rain gear, so the nap while snowing was a gating bug in
+  hindsight, fixed in v1.4 (snowing over bare ground = strolling;
+  digging still happens wherever real snow remains, e.g. the dock).
+  The landing on a maximized window's top edge itself stays
+  intended (exposed >=120px landable surface).

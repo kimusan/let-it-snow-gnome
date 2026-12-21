@@ -63,9 +63,14 @@ test('shovelling requires snow in the sky and on the ground', () => {
     for (let i = 0; i < 100; i++)
         g2.step(16, { active: false, snowing: true,
             masterEnabled: true, creaturesEnabled: true });
-    ok(g2._action === ACTIONS.indexOf('umbrella') ||
-        g2._action === ACTIONS.indexOf('sleep'));
+    // Bare ground under snowing skies: no mime-digging and no
+    // parasol while it snows - he strolls and waits (user ruling,
+    // v1.4: the umbrella+sleep rows are a garden parasol, not
+    // rain/snow gear).
     ok(g2._action !== ACTIONS.indexOf('shovel'));
+    ok(g2._action !== ACTIONS.indexOf('umbrella'));
+    ok(g2._action !== ACTIONS.indexOf('sleep'));
+    ok(g2._action === ACTIONS.indexOf('walk'));
 });
 
 test('interrupted walk-in finishes with a valid action throughout', () => {
@@ -1158,4 +1163,77 @@ test('the throw budget spends to zero', () => {
     for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++)
         g.step(125, SNOWY);
     equal(g._throwsLeft, 1);
+});
+
+// v1.4 re-gating (user ruling): the main-sheet umbrella + sleep
+// rows are a garden parasol for sunny days, not rain gear.
+test('rain acting is a stroll under the umbrella', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, { ...WALK_WORLD, rain: true, snowing: false });
+    equal(g._state, 'acting');
+    equal(g._action, ACTIONS.indexOf('umbrella-walk'));
+    // Strolling: he keeps moving between fresh spots.
+    const x0 = g._x;
+    let moved = false;
+    for (let i = 0; i < 40 && g._state === 'acting'; i++) {
+        const s = g.step(125, { ...WALK_WORLD, rain: true, snowing: false });
+        if (Math.abs(s.x - x0) > 1)
+            moved = true;
+    }
+    ok(moved, 'the rain stroll actually strolls');
+});
+
+test('sunny acting is a parasol nap or a sunglasses stroll', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.2),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, { ...WALK_WORLD, sunny: true });
+    // Random 0.2 < 0.5: parasol unfold.
+    equal(g._action, ACTIONS.indexOf('umbrella'));
+    const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0.7),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g2._state !== 'acting'; i++)
+        g2.step(16, { ...WALK_WORLD, sunny: true });
+    // Random 0.7 in [0.5, 0.8): nap in the shade.
+    equal(g2._action, ACTIONS.indexOf('sleep'));
+    const g3 = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9),
+        startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g3._state !== 'acting'; i++)
+        g3.step(16, { ...WALK_WORLD, sunny: true });
+    // Random 0.9 >= 0.8: sunglasses stroll.
+    equal(g3._action, ACTIONS.indexOf('sunglasses-walk'));
+});
+
+test('a strolling actor re-picks when real snow appears', () => {
+    // Snowing skies, bare ground: he strolls. Snow arrives on the
+    // ground mid-visit: the next loop boundary switches him to
+    // shovelling (or a throw) - no parasol in the snow.
+    let snow = false;
+    const ground = {
+        kind: 'panel', width: 1000,
+        heightAt: () => snow ? 20 : 0,
+        dig: () => 1,
+        addSnow: () => {},
+        totalSnow: () => snow ? 100 : 0,
+    };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9, 0.9, 0.9),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('walk'));
+    snow = true;
+    let shoveled = false;
+    for (let i = 0; i < 100 && !shoveled; i++) {
+        g.step(125, SNOWY);
+        if (g._action === ACTIONS.indexOf('shovel'))
+            shoveled = true;
+    }
+    ok(shoveled, 'the stroll became a dig when snow landed');
 });

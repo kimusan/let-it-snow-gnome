@@ -86,19 +86,43 @@ const JOY_VY = [-350, -250];
 
 import { solveThrow } from './snowball.js';
 
-function pickAction(snowing, groundHasSnow, random, canThrow) {
-    // A throw needs snow on the ground and the throw row.
-    if (snowing && groundHasSnow && canThrow &&
-        random.next() < THROW_PICK_P)
-        return ACTIONS.indexOf('snowball-throw');
-    // Shovel needs snow in the sky AND on the ground: mime-digging
-    // a bare panel is worse than napping (v1.3 ruling).
-    if (snowing && groundHasSnow)
+// Acting picks that are strolls (walking rows): the gnome keeps
+// moving between fresh spots instead of settling. Rain acting and
+// bare-ground snowing are strolls; sunny mixes parasol rows with
+// a sunglasses stroll (user ruling, v1.4: the main-sheet umbrella
+// + sleep rows are a garden parasol for sunny days, not rain
+// gear).
+const STROLL_ACTIONS = new Set(['walk', 'sunglasses-walk',
+    'umbrella-walk', 'wind-walk'].map(n => ACTIONS.indexOf(n)));
+
+function pickAction(world, groundHasSnow, random, canThrow,
+    strollAction) {
+    // Snow on the ground: real work - a throw or the shovel.
+    if (world.snowing && groundHasSnow) {
+        if (canThrow && random.next() < THROW_PICK_P)
+            return ACTIONS.indexOf('snowball-throw');
         return ACTIONS.indexOf('shovel');
-    // Umbrella (row 2) or sleep (row 3) - the sleep row already
-    // contains the umbrella, so the split is cosmetic variety.
-    return random.next() < 0.5
-        ? ACTIONS.indexOf('umbrella') : ACTIONS.indexOf('sleep');
+    }
+    // Snowing skies over bare ground: no mime-digging and no
+    // parasol while it snows - stroll and wait for the sky (the
+    // maximized-window observation).
+    if (world.snowing)
+        return strollAction;
+    // Rain: stroll under the umbrella.
+    const rain = world.rain !== undefined ? world.rain : true;
+    if (rain)
+        return strollAction;
+    // Sun: parasol unfold, nap in the shade, or sunglasses at
+    // times.
+    if (world.sunny) {
+        const r = random.next();
+        if (r < 0.5)
+            return ACTIONS.indexOf('umbrella');
+        if (r < 0.8)
+            return ACTIONS.indexOf('sleep');
+        return strollAction;
+    }
+    return strollAction;
 }
 
 function pickLoops(action, random) {
@@ -108,6 +132,9 @@ function pickLoops(action, random) {
         return 4 + Math.floor(random.next() * 4);
     if (action === ACTIONS.indexOf('snowball-throw'))
         return 1; // one windup, one release
+    if (STROLL_ACTIONS.has(action))
+        // A stroll spans several spots before the visit ends.
+        return 4 + Math.floor(random.next() * 4);
     return 1 + Math.floor(random.next() * 3);
 }
 
@@ -285,7 +312,17 @@ export class Gnome {
             return this._spot;
         if (this._state === 'stepOff')
             return this._stepOffTarget;
+        if (this._state === 'acting' &&
+            STROLL_ACTIONS.has(this._action))
+            return this._spot;
         return this._x;
+    }
+
+    /** A fresh stroll destination within the acting margins. */
+    _pickStrollSpot() {
+        this._spot = MARGIN +
+            this._random.next() *
+            Math.max(0, this._ground.width - 2 * MARGIN);
     }
 
     /** Action-mask lookup: false means no textures / not this
@@ -647,13 +684,18 @@ export class Gnome {
                     this._overlay = 0;
                     this._overlayFramesLeft = 0;
                     this._releasedThisLoop = false;
-                    this._action = pickAction(world.snowing,
+                    this._action = pickAction(world,
                         this._groundHasSnow(), this._random,
-                        this._hasAction(ACTIONS.indexOf('snowball-throw')));
+                        this._hasAction(
+                            ACTIONS.indexOf('snowball-throw')),
+                        this._walkAction(world));
                     this._actionSnowing = world.snowing;
                     this._loopsLeft = pickLoops(this._action, this._random);
                     this._loopFrame = 0;
                     this._frame = 0;
+                    // A stroll starts fresh: he just walked here.
+                    if (STROLL_ACTIONS.has(this._action))
+                        this._pickStrollSpot();
                 }
                 break;
             }
@@ -680,6 +722,13 @@ export class Gnome {
                         this._throwsLeft > 0)
                         this._releaseThrow(out, world);
                 }
+                if (STROLL_ACTIONS.has(this._action)) {
+                    // Strolling: walk to the spot, pick a fresh one
+                    // on arrival. He keeps moving while he waits
+                    // for the sky (or just enjoys the walk).
+                    if (this._walk(dtMs, this._spot, this._speed))
+                        this._pickStrollSpot();
+                }
                 if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
                     this._loopsLeft--;
                     if (this._loopsLeft <= 0) {
@@ -687,17 +736,34 @@ export class Gnome {
                         break;
                     }
                     this._releasedThisLoop = false;
-                    // A weather flip re-picks the action with a fresh
-                    // budget; unchanged weather only counts the loops
-                    // down (resetting every loop would chain stints
-                    // forever while it keeps snowing).
-                    if (world.snowing !== this._actionSnowing) {
+                    // Re-pick: every loop boundary while strolling
+                    // (ground snow can appear without a weather
+                    // flip), and on weather flips otherwise. A
+                    // continued stroll keeps its countdown so the
+                    // visit still ends; a switched action gets a
+                    // fresh budget.
+                    const wasStroll = STROLL_ACTIONS.has(this._action);
+                    if (wasStroll ||
+                        world.snowing !== this._actionSnowing) {
                         this._actionSnowing = world.snowing;
-                        this._action = pickAction(world.snowing,
+                        const next = pickAction(world,
                             this._groundHasSnow(), this._random,
                             this._hasAction(
-                                ACTIONS.indexOf('snowball-throw')));
-                        this._loopsLeft = pickLoops(this._action, this._random);
+                                ACTIONS.indexOf('snowball-throw')),
+                            this._walkAction(world));
+                        const isStroll = STROLL_ACTIONS.has(next);
+                        if (isStroll && wasStroll) {
+                            // Variant may change with the weather.
+                            this._action = next;
+                        } else {
+                            this._action = next;
+                            this._loopsLeft =
+                                pickLoops(next, this._random);
+                            this._loopFrame = 0;
+                            this._frame = 0;
+                            if (isStroll)
+                                this._pickStrollSpot();
+                        }
                     }
                 }
                 break;
