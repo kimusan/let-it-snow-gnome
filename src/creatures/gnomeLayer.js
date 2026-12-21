@@ -396,6 +396,8 @@ export class GnomeLayer {
         if (!this._texOk)
             return; // no personality loaded; enable() logged it
 
+        const overview = shell.overview.visible;
+        const world = this._worldProvider();
         // Always mode: the brain's arrival gate reads idleMs, but
         // real idle time would still require 30s of doing nothing
         // - defeating the mode's promise. Feed a synthetic clock
@@ -408,8 +410,6 @@ export class GnomeLayer {
         } else {
             this._alwaysIdleMs = 0;
         }
-        const overview = shell.overview.visible;
-        const world = this._worldProvider();
 
         if (!world.creaturesEnabled || !world.masterEnabled) {
             // Gone for good: destroy everything now (the brains
