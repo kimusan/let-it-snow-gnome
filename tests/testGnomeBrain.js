@@ -1608,3 +1608,152 @@ test('aimed throws solve the arc to the aim point', () => {
     ok(Math.abs(yT - -80) < 1e-9, `arc solved to y=${yT}`);
     equal(vx, (300 - 500) / T);
 });
+
+// v1.4 duels: a fight-capable gnome offered a peer seeks him out,
+// exchanges, and disperses. Worlds carry an optional peer view;
+// personality 0 has no splice art, so randoms stay traceable.
+function duelWorld(peer, active = false) {
+    return { active, snowing: true, rain: false,
+        masterEnabled: true, creaturesEnabled: true, peer };
+}
+function peerAt(x, sameSurface = true) {
+    return { x, y: 0, destX: x, sameSurface, reeling: false };
+}
+function duelGnome(random, ground) {
+    return new Gnome({ personality: 0, random, startX: 500,
+        facing: 1, ground, landingY: 100, speedPxPerSec: 60 });
+}
+
+test('a snowing gnome seeks a far same-surface peer', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    ok(g._state === 'acting', `acting (state=${g._state})`);
+    // A peer 450px away: out of throw range, same surface.
+    g.step(125, duelWorld(peerAt(950)));
+    equal(g._duelPhase, 'seek', 'seek phase');
+    equal(g._action, ACTIONS.indexOf('walk'), 'walking row');
+    equal(g._duelThrowsLeft, 4, 'episode budget granted');
+    equal(g._x, 500, 'the entry tick turns him; the next walks');
+    const x1 = g._x;
+    g.step(125, duelWorld(peerAt(950)));
+    ok(Math.abs(g._x - x1 - 60 * 1.5 * 0.125) < 0.01,
+        `closing in at 1.5x walk speed (${g._x - x1})`);
+});
+
+test('a peer in throw range starts the exchange at once', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(800))); // 300px: in range
+    equal(g._duelPhase, 'exchange', 'exchange phase');
+    equal(g._action, ACTIONS.indexOf('snowball-throw'),
+        'throw row');
+    ok(g._throwCooldownMs >= 500 && g._throwCooldownMs < 1500,
+        `initial cooldown (${g._throwCooldownMs})`);
+});
+
+test('seek closes to standoff range and enters the exchange', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(950)));
+    equal(g._duelPhase, 'seek', 'starts in seek');
+    for (let i = 0; i < 40 && g._duelPhase === 'seek'; i++)
+        g.step(125, duelWorld(peerAt(950)));
+    equal(g._duelPhase, 'exchange', 'reached the standoff');
+    equal(g._action, ACTIONS.indexOf('snowball-throw'), 'throw row');
+    ok(Math.abs(950 - g._x) <= 250, `inside standoff (${950 - g._x})`);
+});
+
+test('dry ground declines a duel', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), bareGround(1000));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(800)));
+    equal(g._duelPhase, 0, 'no duel on dry ground');
+    ok(g._action !== ACTIONS.indexOf('snowball-throw'),
+        'no mime windups either');
+});
+
+test('no peer, no duel', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    for (let i = 0; i < 6; i++)
+        g.step(125, duelWorld());
+    equal(g._duelPhase, 0, 'a solo gnome never duels');
+});
+
+test('peer loss must be sustained to disperse', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(950)));
+    equal(g._duelPhase, 'seek');
+    // One absent tick (a hit row, surface churn): keep seeking.
+    g.step(125, duelWorld());
+    equal(g._duelPhase, 'seek', 'a brief gap does not disperse');
+    g.step(125, duelWorld(peerAt(950)));
+    equal(g._peerNullMs, 0, 'the null timer resets on return');
+    // Sustained loss: 8 absent ticks = 1000ms.
+    for (let i = 0; i < 8; i++)
+        g.step(125, duelWorld());
+    equal(g._duelPhase, 'disperse', 'sustained loss disperses');
+    const xd = g._x;
+    g.step(125, duelWorld());
+    ok(g._x < xd, `walking away from the peer (${g._x - xd})`);
+});
+
+test('disperse ends in a re-seek cooldown', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(950)));
+    // A long visit, so the disperse walk outlives the countdown.
+    g._loopsLeft = 100;
+    for (let i = 0; i < 8; i++)
+        g.step(125, duelWorld());
+    equal(g._duelPhase, 'disperse');
+    for (let i = 0; i < 60 && g._duelPhase === 'disperse'; i++)
+        g.step(125, duelWorld());
+    equal(g._duelPhase, 0, 'disperse walk completed');
+    ok(g._reseekCooldownMs > 0, `cooling down (${g._reseekCooldownMs})`);
+    ok(g.openToDuel() === false, 'not open while cooling down');
+    // The cooldown decays while he acts. A snowing visit is one
+    // short stint, so the 6-10s cooldown usually outlives the
+    // visit; the wait is simulated by winding the clock forward.
+    const before = g._reseekCooldownMs;
+    g.step(125, duelWorld());
+    ok(g._reseekCooldownMs < before, 'decays while acting');
+    g._reseekCooldownMs = 1;
+    g.step(125, duelWorld());
+    ok(g.openToDuel() === true, 'open once the cooldown lapses');
+});
+
+test('user activity interrupts a duel', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(950)));
+    equal(g._duelPhase, 'seek');
+    g.step(125, duelWorld(peerAt(950), true)); // active: true
+    equal(g._state, 'leaving', 'the visit ends at the boundary');
+    g.step(125, duelWorld());
+    equal(g._duelPhase, 0, 'duel state cleared once leaving');
+});
+
+test('the visit countdown is suspended during a duel', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    equal(g._loopsLeft, 4, 'a fresh shovel stint');
+    g.step(125, duelWorld(peerAt(950)));
+    for (let i = 0; i < 8; i++) // 4 loop boundaries
+        g.step(125, duelWorld(peerAt(950)));
+    equal(g._loopsLeft, 4, 'countdown suspended while seeking');
+    // Sustained peer loss disperses; the countdown resumes then.
+    for (let i = 0; i < 8; i++)
+        g.step(125, duelWorld());
+    equal(g._duelPhase, 'disperse');
+    for (let i = 0; i < 5; i++)
+        g.step(125, duelWorld());
+    ok(g._loopsLeft < 4, `countdown resumed (${g._loopsLeft})`);
+});

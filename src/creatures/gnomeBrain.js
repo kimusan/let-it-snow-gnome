@@ -75,10 +75,11 @@ const hatLoops = r => 1 + Math.floor(r * 2);
 // Snowball throws: range cap, ball mass dug from the ground,
 // release frame (third of the throw row), share of snowy-ground
 // action picks, and the whim chance to lob one anyway.
-const THROW_RANGE_PX = 400;
+export const THROW_RANGE_PX = 400;
 const BALL_MASS = 6;
 const RELEASE_FRAME = 2;
 const THROW_PICK_P = 0.25;
+
 const JOY_WHIM_P = 0.3;
 const THROW_FPS_DIV = 500; // flight-time scale: T = dx / 500
 const THROW_T_MIN = 0.6;
@@ -92,6 +93,20 @@ const JOY_VY = [-350, -250];
 const RETALIATE_P = 0.75;
 // Visit cap: two own throws plus at most one retaliator grant.
 const THROW_CAP = 3;
+// v1.4 duels: when two fight-capable gnomes are out in snowing
+// weather, they seek each other and exchange snowballs. An
+// episode runs from eligibility to a disperse trigger; the
+// re-seek cooldown spaces scraps so the desktop breathes.
+const DUEL_BUDGET = 4; // own balls per episode
+const DUEL_CAP = 6; // per-episode cap including retaliations
+const DUEL_STANDOFF_PX = 250; // seek ends inside this distance
+const DUEL_MAX_MS = 12000; // exchange deadline
+const PEER_NULL_DISPERSE_MS = 1000; // sustained peer loss
+const RESEEK_MIN_MS = 6000;
+const RESEEK_SPREAD_MS = 4000;
+const SEEK_SPEED = 1.5; // hurry factor toward the peer
+const DISPERSE_MIN_PX = 150;
+const DISPERSE_SPREAD_PX = 200;
 
 import { solveThrow } from './snowball.js';
 
@@ -236,6 +251,18 @@ export class Gnome {
         // release so the grant can respect the visit cap.
         this._throwsLeft = 2;
         this._throwsUsed = 0;
+        // Duel episode (v1.4 fights): 0 or one of the phases
+        // 'seek' | 'exchange' | 'disperse'. All pre-allocated -
+        // step() never allocates.
+        this._duelPhase = 0;
+        this._duelThrowsLeft = 0;
+        this._duelThrowsUsed = 0;
+        this._duelMs = 0;
+        this._throwCooldownMs = 0;
+        this._peerNullMs = 0;
+        this._lastPeerX = 0;
+        this._reseekCooldownMs = 0;
+        this._disperseTarget = 0;
         this._releasedThisLoop = false;
         // Hit reaction state (snowball to the face).
         this._hitActive = false;
@@ -388,14 +415,148 @@ export class Gnome {
         this._actionSnowing = world.snowing;
     }
 
+    /** Duel episode maintenance: entry gate, seek walking, peer
+     * bookkeeping, disperse triggers, cooldown decay. Runs inside
+     * acting only; hat/hit rows and hang-on suspend it because
+     * the whole state machine is gated on those. Allocation-free
+     * (scalars only); the phase owns the action while it runs. */
+    _updateDuel(dtMs, world, boundary) {
+        if (this._reseekCooldownMs > 0)
+            this._reseekCooldownMs -= dtMs;
+        const peer = world.peer;
+        if (this._duelPhase === 0) {
+            // Entry: all gates must hold, on a frame boundary so
+            // the sprite row switch is clean. An out-of-range
+            // cross-surface peer violates the glue contract
+            // (never offered); treat it as no peer.
+            if (!boundary || !peer || world.active ||
+                !world.snowing || !this._groundHasSnow() ||
+                !this._hasAction(ACTIONS.indexOf('snowball-throw')))
+                return;
+            if (Math.abs(peer.x - this._x) > THROW_RANGE_PX &&
+                !peer.sameSurface)
+                return;
+            this._duelThrowsLeft = DUEL_BUDGET;
+            this._duelThrowsUsed = 0;
+            this._duelMs = 0;
+            this._peerNullMs = 0;
+            this._throwCooldownMs = 500 + this._random.next() * 1000;
+            if (Math.abs(peer.x - this._x) <= THROW_RANGE_PX)
+                this._enterExchange();
+            else
+                this._enterSeek(peer);
+            return;
+        }
+        switch (this._duelPhase) {
+        case 'seek':
+            if (peer) {
+                this._peerNullMs = 0;
+                this._lastPeerX = peer.x;
+                if (Math.abs(peer.x - this._x) <= DUEL_STANDOFF_PX) {
+                    this._enterExchange();
+                } else {
+                    // Chase the peer's current position each tick;
+                    // the walk (and facing) run here, not in the
+                    // stroll block.
+                    this._action = ACTIONS.indexOf('walk');
+                    this._spot = Math.min(Math.max(peer.x, MARGIN),
+                        Math.max(MARGIN, this._ground.width - MARGIN));
+                    this._walk(dtMs, this._spot,
+                        this._speed * SEEK_SPEED);
+                }
+            } else {
+                // Head for where he was last seen; only a sustained
+                // loss ends the chase (a hit row or surface churn
+                // blanks the view for a tick or two).
+                this._peerNullMs += dtMs;
+                this._walk(dtMs, this._spot, this._speed * SEEK_SPEED);
+                if (this._peerNullMs >= PEER_NULL_DISPERSE_MS)
+                    this._startDisperse();
+            }
+            break;
+        case 'exchange':
+            if (peer) {
+                this._peerNullMs = 0;
+                this._lastPeerX = peer.x;
+                this._duelMs += dtMs;
+                if (this._duelThrowsLeft <= 0 ||
+                    this._duelMs >= DUEL_MAX_MS) {
+                    this._startDisperse();
+                } else if (Math.abs(peer.x - this._x) >
+                    THROW_RANGE_PX) {
+                    // Range wobble: walk after a same-surface peer;
+                    // a cross-surface one stops being offered, and
+                    // the sustained-null rule disperses.
+                    if (peer.sameSurface)
+                        this._enterSeek(peer);
+                }
+            } else {
+                this._peerNullMs += dtMs;
+                if (this._peerNullMs >= PEER_NULL_DISPERSE_MS)
+                    this._startDisperse();
+            }
+            break;
+        case 'disperse':
+            // Walk away from the peer's last position; on arrival
+            // the re-seek cooldown starts and normal picks resume.
+            if (this._walk(dtMs, this._disperseTarget, this._speed)) {
+                this._duelPhase = 0;
+                this._reseekCooldownMs = RESEEK_MIN_MS +
+                    this._random.next() * RESEEK_SPREAD_MS;
+                this._pickStrollSpot();
+            }
+            break;
+        }
+    }
+
+    _enterSeek(peer) {
+        this._duelPhase = 'seek';
+        this._action = ACTIONS.indexOf('walk');
+        this._relocateTo = null; // a pending dig move would misfire
+        this._loopFrame = 1; // no same-tick boundary trip
+        this._frame = 0;
+        this._spot = peer.x;
+    }
+
+    _enterExchange() {
+        this._duelPhase = 'exchange';
+        this._action = ACTIONS.indexOf('snowball-throw');
+        this._relocateTo = null;
+        this._loopFrame = 1;
+        this._frame = 0;
+    }
+
+    _startDisperse() {
+        this._duelPhase = 'disperse';
+        // Away from the peer's last position; overlapped sprites
+        // fall back to turning around.
+        const away = Math.sign(this._x - this._lastPeerX) ||
+            -this._facing;
+        const dist = DISPERSE_MIN_PX +
+            this._random.next() * DISPERSE_SPREAD_PX;
+        this._disperseTarget = Math.min(
+            Math.max(this._x + away * dist, MARGIN),
+            Math.max(MARGIN, this._ground.width - MARGIN));
+        this._action = ACTIONS.indexOf('walk');
+        this._relocateTo = null;
+        this._loopFrame = 1;
+        this._frame = 0;
+    }
+
     _groundHasSnow() {
         return this._ground.totalSnow() >= CLEARED_H;
     }
 
+    /** Duel candidacy for the glue's peer filter: false while
+     * dispersing or cooling down from the last scrap. */
+    openToDuel() {
+        return this._duelPhase !== 'disperse' &&
+            this._reseekCooldownMs <= 0;
+    }
+
     /** Where the gnome is heading, in surface-local x - the glue
      * builds throw-target candidates from it (lead the target). */
-    destinationX() {
-        if (this._state === 'entering')
+    destinationX() {        if (this._state === 'entering')
             return this._spot;
         if (this._state === 'stepOff')
             return this._stepOffTarget;
@@ -723,6 +884,11 @@ export class Gnome {
                 }
             }
             if (!this._hatActive && !this._hitActive) {
+            // Duels only live in acting; any transition out (a
+            // dislodge fall, an interrupt, touchdown) ends the
+            // episode. The cooldown decays on the next visit.
+            if (this._state !== 'acting' && this._duelPhase !== 0)
+                this._duelPhase = 0;
             switch (this._state) {
             case 'parachuting': {
                 this._airTime += dtMs;
@@ -815,6 +981,10 @@ export class Gnome {
                     this._state = 'leaving';
                     break;
                 }
+                // Duel phases own the action while they run (the
+                // entry is boundary-gated so sprite row switches
+                // stay on frame boundaries).
+                this._updateDuel(dtMs, world, boundary);
                 if (this._action === ACTIONS.indexOf('shovel')) {
                     this._digTick(dtMs, out);
                     if (this._state !== 'acting')
@@ -823,7 +993,8 @@ export class Gnome {
                     if (this._relocateTo !== null)
                         break;
                 }
-                if (this._action === ACTIONS.indexOf('snowball-throw')) {
+                if (this._action === ACTIONS.indexOf('snowball-throw') &&
+                    this._duelPhase !== 'exchange') {
                     // Hand-release: once per loop, on the boundary
                     // that lands on the release frame, budget left.
                     if (boundary && this._frame === RELEASE_FRAME &&
@@ -831,7 +1002,8 @@ export class Gnome {
                         this._throwsLeft > 0)
                         this._releaseThrow(out, world);
                 }
-                if (STROLL_ACTIONS.has(this._action)) {
+                if (this._duelPhase === 0 &&
+                    STROLL_ACTIONS.has(this._action)) {
                     // Strolling: walk to the spot, pick a fresh one
                     // on arrival. He keeps moving while he waits
                     // for the sky (or just enjoys the walk).
@@ -839,11 +1011,19 @@ export class Gnome {
                         this._pickStrollSpot();
                 }
                 if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
-                    this._loopsLeft--;
-                    if (this._loopsLeft <= 0) {
-                        this._state = 'leaving';
-                        break;
+                    // A duel phase owns the action; seek/exchange
+                    // also suspend the countdown, disperse resumes
+                    // it with the budget that remained.
+                    const inPhase = this._duelPhase !== 0;
+                    if (!inPhase || this._duelPhase === 'disperse') {
+                        this._loopsLeft--;
+                        if (this._loopsLeft <= 0) {
+                            this._state = 'leaving';
+                            break;
+                        }
                     }
+                    if (inPhase)
+                        break;
                     this._releasedThisLoop = false;
                     // Re-pick: every loop boundary while strolling
                     // (ground snow can appear without a weather
