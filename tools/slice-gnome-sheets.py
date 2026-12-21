@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure content bounds of every frame in the gnome sprite sheets.
 
-Build-time tool: writes gnomes/gnomeN.json beside each sheet with
+Build-time tool: writes gnomes/src/gnomeN.json beside each sheet with
 per-frame alpha content bounds (the grids are a loose layout; sheet
 widths are not divisible by the column count, so frames are cut by
 measured content, not grid arithmetic). The JSONs are committed;
@@ -82,7 +82,7 @@ def content_bounds(img, x0, y0, x1, y1):
 
 
 def main():
-    root = Path(__file__).resolve().parent.parent / "gnomes"
+    root = Path(__file__).resolve().parent.parent / "gnomes" / "src"
     for name, cols, rows in SHEETS:
         img = Image.open(root / f"{name}.png").convert("RGBA")
         w, h = img.size
