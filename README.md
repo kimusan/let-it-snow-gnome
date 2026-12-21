@@ -152,3 +152,8 @@ journalctl -b /usr/bin/gnome-shell | grep let-it-snow
 
 If the watchdog notices frame cost, it lowers the particle budget
 automatically; the current budget is visible in the settings dialog.
+By default that tuning is automatic — but if you would rather
+trade CPU for a proper blizzard, turn automatic performance off
+and set the particle budget yourself (up to 8000 flakes); the
+extension then uses your value as-is, no shrinking behind your
+back.
