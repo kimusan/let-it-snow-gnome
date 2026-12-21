@@ -87,6 +87,18 @@ export default class LetItSnowExtension extends Extension {
                 overview: Main.overview,
                 layoutManager: Main.layoutManager,
             },
+            // Gnome behavior knobs, read live each gnome tick; the
+            // only exception is gnome-size, which rebuilds the art
+            // via the settings router below.
+            gnomeParams: () => ({
+                firstArrivalMs:
+                    this._settings.get_int('gnome-idle-delay') * 1000,
+                arrivalStepMs:
+                    this._settings.get_int('gnome-arrival-spacing') * 1000,
+                maxConcurrent:
+                    this._settings.get_int('gnome-max-concurrent'),
+                sizePercent: this._settings.get_int('gnome-size'),
+            }),
             worldProvider: () => {
                 const s = this._appliedSnapshot;
                 // enabled is masterSwitch && precipitating, so a dry
@@ -99,7 +111,13 @@ export default class LetItSnowExtension extends Extension {
                 const wind = this._controller
                     ? this._controller.windVelocity : null;
                 return {
-                    active: this._idleMonitor.get_idletime() < 10000,
+                    // In always mode the idle gate is dropped for the
+                    // brain (master/creatures toggles still remove
+                    // everyone): gnomes visit, stroll, and fight
+                    // while you work.
+                    active: this._settings.get_string('gnome-show-mode') ===
+                        'always' ? false
+                        : this._idleMonitor.get_idletime() < 10000,
                     snowing: masterOn && precip && s.type === 'snow',
                     // v1.4 weather bundle: sunny is weather on and
                     // nothing precipitating (live dry days only -
@@ -148,6 +166,14 @@ export default class LetItSnowExtension extends Extension {
                 return;
             // The gnome layer reads this next tick; no re-apply.
             if (key === 'creatures-enabled')
+                return;
+            // Gnome art rebuilds in place; the other gnome keys are
+            // read by the providers on the next gnome tick.
+            if (key === 'gnome-size') {
+                this._gnomeLayer?.reloadArt();
+                return;
+            }
+            if (key.startsWith('gnome-'))
                 return;
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {

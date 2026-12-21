@@ -100,18 +100,20 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
     return { image, w: dw, h: dh };
 }
 
-function makeBallTexture(r) {
+function makeBallTexture(r, texScale = 1) {
     // A white circle, premultiplied, built once and shared by all
-    // ball actors.
-    const d = r * 2;
+    // ball actors. Rendered at texScale density; the actor stays
+    // logical-sized and the content scales down crisp on hidpi.
+    const rp = r * texScale;
+    const d = rp * 2;
     const px = new Uint8Array(d * d * 4);
     for (let y = 0; y < d; y++) {
         for (let x = 0; x < d; x++) {
-            const dx = x - r + 0.5;
-            const dy = y - r + 0.5;
+            const dx = x - rp + 0.5;
+            const dy = y - rp + 0.5;
             const dist = Math.sqrt(dx * dx + dy * dy);
-            const a = dist <= r - 1 ? 255
-                : dist <= r ? Math.round(255 * (r - dist)) : 0;
+            const a = dist <= rp - 1 ? 255
+                : dist <= rp ? Math.round(255 * (rp - dist)) : 0;
             const i = (y * d + x) * 4;
             px[i] = a;
             px[i + 1] = a;
@@ -126,7 +128,7 @@ function makeBallTexture(r) {
 
 export class GnomeLayer {
     constructor({ stage, monitor, worldProvider, shellProxy, dir,
-        snapshot, spawnFlake = null }) {
+        snapshot, spawnFlake = null, gnomeParams = null }) {
         this._stage = stage;
         this._monitor = monitor; // primary monitor index
         this._worldProvider = worldProvider;
@@ -134,10 +136,14 @@ export class GnomeLayer {
         this._dir = dir; // extension dir containing gnomes/
         this._snapshot = snapshot; // surface/velocity cache (may be null in tests)
         this._spawnFlake = spawnFlake; // (x, y, vx, vy) global coords
+        // () => { firstArrivalMs, arrivalStepMs, maxConcurrent,
+        // sizePercent } - live settings, read each tick.
+        this._gnomeParams = gnomeParams;
         this._random = _MathRandom;
         this._director = new GnomeDirector({ random: this._random });
         this._gnomes = []; // { brain, actor, id, ground, originX, landingY, lastW }
-        this._textures = null; // [personality][action][frame] -> {image,w,h}
+        this._textures = null; // [personality][action][frame] -> {image,w,h} (logical dims)
+        this._texScale = 1; // texture pixel density vs logical size
         // Snowballs: pooled sim, shared circle texture, lazily
         // created actors (tracked for teardown), reused target
         // objects for the brain's aim (no per-tick allocation).
@@ -165,12 +171,13 @@ export class GnomeLayer {
 
     enable() {
         this.disable();
+        this._texScale = this._maxMonitorScale();
         this._textures = this._loadTextures();
         // Any personality loadable at all? (Per-personality
         // degradation: partial loads keep the feature alive.)
         this._texOk = this._textures.some(t => t !== null);
         this._ballSim = new BallSim({ max: BALL_MAX });
-        this._ballTex = makeBallTexture(BALL_R);
+        this._ballTex = makeBallTexture(BALL_R, this._texScale);
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -209,6 +216,45 @@ export class GnomeLayer {
         this._ballTex = null;
         this._ticker = null;
         this._textures = null;
+    }
+
+    /** Rebuild textures in place after a size or scale change:
+     * present gnomes resize on their next frame instead of being
+     * destroyed (a settings change is a rare event, off the tick
+     * path). No-op while disabled - enable() builds from scratch. */
+    reloadArt() {
+        if (!this._textures)
+            return;
+        try {
+            this._texScale = this._maxMonitorScale();
+            const textures = this._loadTextures();
+            this._ballTex = makeBallTexture(BALL_R, this._texScale);
+            this._textures = textures;
+            this._texOk = textures.some(t => t !== null);
+        } catch (e) {
+            console.warn(`[let-it-snow] gnomes: art reload failed: ${e.message}`);
+        }
+    }
+
+    /** Largest monitor scale factor: textures load at logical
+     * size times this so a hidpi compositor upscale becomes a
+     * load-time downscale (crisp). Any surprise falls back to 1. */
+    _maxMonitorScale() {
+        try {
+            const monitors = this._shell.layoutManager?.monitors;
+            let s = 1;
+            if (monitors) {
+                for (const m of monitors) {
+                    const f = m.get_scale_factor
+                        ? m.get_scale_factor() : 1;
+                    if (f > s)
+                        s = f;
+                }
+            }
+            return s;
+        } catch (e) {
+            return 1;
+        }
     }
 
     _loadTextures() {
@@ -270,10 +316,21 @@ export class GnomeLayer {
                     break; // truncated pack: degrade this action
                 // Downscale at load: full-res textures across six
                 // personalities would cost tens of MB of GPU
-                // memory.
+                // memory. texScale loads hidpi density; the stored
+                // w/h stay LOGICAL so actor sizing and the ball
+                // head geometry are untouched - at scale 1 the
+                // values are byte-identical to the old path.
                 const refH = a <= 3 ? fr.h : walkRefH;
-                frames.push(premultiplyCopy(packed.img, fr.x, fr.y,
-                    fr.w, fr.h, Math.min(1, feetH / refH)));
+                const tex = premultiplyCopy(packed.img, fr.x, fr.y,
+                    fr.w, fr.h,
+                    Math.min(1, feetH / refH) * this._texScale);
+                if (this._texScale > 1) {
+                    tex.w = Math.max(1,
+                        Math.round(tex.w / this._texScale));
+                    tex.h = Math.max(1,
+                        Math.round(tex.h / this._texScale));
+                }
+                frames.push(tex);
             }
             if (frames.length === 4) {
                 perAction.push(frames);
@@ -303,17 +360,23 @@ export class GnomeLayer {
     _feetHeight() {
         // Preferred: the dock's own height (gnomes as tall as the
         // bar). Fallback: the standard Ubuntu bottom bar.
+        let h = FEET_FALLBACK_H;
         try {
             const dash = this._shell.overview.dash;
             if (dash && dash.get_stage()) {
-                const [, h] = dash.get_transformed_size();
-                if (h > 0)
-                    return Math.max(MIN_H, Math.min(MAX_H, h));
+                const [, dh] = dash.get_transformed_size();
+                if (dh > 0)
+                    h = dh;
             }
         } catch (e) {
             // no dash reachable
         }
-        return FEET_FALLBACK_H;
+        h = Math.max(MIN_H, Math.min(MAX_H, h));
+        // The size knob (50-200% of the derived height), clamped
+        // to sane absolute bounds so 200% of the tallest dock
+        // does not produce a giant.
+        const size = this._gnomeParams ? this._gnomeParams().sizePercent : 100;
+        return Math.max(24, Math.min(140, Math.round(h * size / 100)));
     }
 
     _tick(dtMs) {
@@ -358,6 +421,15 @@ export class GnomeLayer {
         const monY = m ? m.y : 0;
         const monW = m ? m.width : 1920;
         const monH = m ? m.height : 1080;
+
+        // Live settings: cadence/cap changes apply on this very
+        // tick (plain field writes, nothing allocated).
+        if (this._gnomeParams) {
+            const params = this._gnomeParams();
+            this._director.firstArrivalMs = params.firstArrivalMs;
+            this._director.arrivalStepMs = params.arrivalStepMs;
+            this._director.maxConcurrent = params.maxConcurrent;
+        }
 
         const result = this._director.update(dtMs, {
             idleMs,
