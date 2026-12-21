@@ -524,8 +524,13 @@ export class Gnome {
 
     _digTick(dtMs, out) {
         const g = this._ground;
-        // Ground cleared under his boots: relocate or wrap up.
-        if (g.heightAt(this._x) < CLEARED_H) {
+        // Relocating or ground cleared under his boots: relocate
+        // or wrap up. A relocation NEVER digs en route: the sprite
+        // shows the walk variant while _relocateTo is set (M9), so
+        // digging here moved snow under a walking gnome (live-round
+        // finding). The shovel resumes at the chosen spot.
+        if (this._relocateTo !== null ||
+            g.heightAt(this._x) < CLEARED_H) {
             if (this._relocateTo === null) {
                 const spot = this._pickSnowySpot();
                 if (spot < 0) {

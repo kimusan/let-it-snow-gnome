@@ -1451,6 +1451,44 @@ test('retaliation cancels a pending relocation', () => {
     equal(g._relocateTo, null);
 });
 
+test('a relocating digger never shovels the path he crosses', () => {
+    // Live-round finding: the sprite showed the walk while snow
+    // was trenched along the path. Snow at 700 (inside the 200px
+    // relocation scan of 500), bare under his boots: the stint
+    // starts as a relocation walk.
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    // 680 is a position the relocation scan actually samples
+    // (scan steps are 40px from 320 to 680).
+    ground.addSnow(680, 60);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    // Bare spot: the first dig tick starts the relocation walk.
+    g.step(125, SNOWY);
+    ok(g._relocateTo !== null, 'relocating toward the snow');
+    // A fresh pile lands right under his boots mid-walk...
+    const x = g._x;
+    ground.addSnow(x, 40);
+    const hBefore = ground.heightAt(x);
+    g.step(125, SNOWY);
+    // ...and the walking gnome must not trench it.
+    equal(ground.heightAt(x), hBefore,
+        'the crossed path is not shoveled');
+    ok(g._relocateTo !== null, 'the relocation walk continues');
+    // Arrival: the shovel goes back to work at the chosen spot.
+    for (let i = 0; i < 100 && g._relocateTo !== null; i++)
+        g.step(125, SNOWY);
+    equal(g._relocateTo, null);
+    const spotX = g._x;
+    const hSpot = ground.heightAt(spotX);
+    for (let i = 0; i < 8; i++)
+        g.step(125, SNOWY);
+    ok(ground.heightAt(spotX) < hSpot, 'digging resumed at the spot');
+});
+
 test('aimed throws solve the arc to the aim point', () => {
     const ground = digGround(1000, 6);
     const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
