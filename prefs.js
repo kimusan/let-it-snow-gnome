@@ -210,9 +210,13 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         const perfGroup = new Adw.PreferencesGroup({ title: 'Performance' });
         page.add(perfGroup);
 
+        perfGroup.add(this._switchRow(settings, 'auto-performance',
+            'Automatic performance',
+            'The watchdog shrinks and grows the particle budget with the frame cost'));
+
         const budgetRow = new Adw.ActionRow({
             title: 'Current particle budget',
-            subtitle: 'Managed automatically by the watchdog based on frame cost',
+            subtitle: 'The live value the watchdog has settled on',
         });
         const budgetLabel = new Gtk.Label();
         budgetRow.add_suffix(budgetLabel);
@@ -222,6 +226,11 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         settings.connect('changed::watchdog-budget', updateBudget);
         updateBudget();
         perfGroup.add(budgetRow);
+
+        perfGroup.add(this._spinRow(settings, 'watchdog-budget',
+            'Particle budget',
+            'Maximum flakes on screen; used as-is when automatic performance is off',
+            50, 8000, 50, 'flakes'));
     }
 
     _switchRow(settings, key, title, subtitle) {

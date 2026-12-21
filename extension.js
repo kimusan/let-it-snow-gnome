@@ -161,8 +161,6 @@ export default class LetItSnowExtension extends Extension {
                 this._renderer?.setCornerDrape(settings.get_boolean('corner-drape'));
                 return;
             }
-            if (key === 'watchdog-budget')
-                return;
             // Status keys are written by the live service itself; the
             // indicator owns its own visibility.
             if (key === 'live-status' || key === 'live-last-success' ||
@@ -179,6 +177,29 @@ export default class LetItSnowExtension extends Extension {
             }
             if (key.startsWith('gnome-'))
                 return;
+            // Budget ownership: manual mode applies the user's
+            // value at once; auto mode re-anchors the watchdog at
+            // the schema default. The tick writes the key back
+            // only in auto mode.
+            if (key === 'auto-performance') {
+                const auto = settings.get_boolean('auto-performance');
+                this._budgetController.setAuto(auto);
+                if (!auto)
+                    this._budgetController.budget =
+                        settings.get_int('watchdog-budget');
+                this._appliedBudget = this._budgetController.budget;
+                this._applyCurrent();
+                return;
+            }
+            if (key === 'watchdog-budget') {
+                if (!settings.get_boolean('auto-performance')) {
+                    this._budgetController.budget =
+                        settings.get_int('watchdog-budget');
+                    this._appliedBudget = this._budgetController.budget;
+                    this._applyCurrent();
+                }
+                return;
+            }
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {
                     this._startLiveService();
@@ -235,8 +256,15 @@ export default class LetItSnowExtension extends Extension {
         this._budgetController = new BudgetController({
             initial: defaultBudget,
             min: 50,
-            max: 2000,
+            max: 8000,
         });
+        // A manual budget applies from the first tick when auto
+        // performance is off (default-on keeps shipped behavior).
+        if (!this._settings.get_boolean('auto-performance')) {
+            this._budgetController.setAuto(false);
+            this._budgetController.budget =
+                this._settings.get_int('watchdog-budget');
+        }
         this._safeTicker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => this._renderer.clear(),
@@ -282,7 +310,11 @@ export default class LetItSnowExtension extends Extension {
             if (newBudget !== this._appliedBudget) {
                 this._appliedBudget = newBudget;
                 this._applyCurrent();
-                this._settings.set_int('watchdog-budget', newBudget);
+                // Auto mode only: in manual mode the key is the
+                // user's word and never gets written behind their
+                // back.
+                if (this._settings.get_boolean('auto-performance'))
+                    this._settings.set_int('watchdog-budget', newBudget);
             }
             if (!alive) {
                 console.warn('[let-it-snow] watchdog: effect self-disabled after repeated failures');

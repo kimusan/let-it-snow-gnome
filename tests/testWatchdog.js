@@ -28,6 +28,35 @@ test('budget recovers slowly and never overshoots', () => {
     ok(bc.budget <= 400, `recovery never overshoots the pre-shrink level, got ${bc.budget}`);
 });
 
+test('manual mode freezes the budget', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 8000 });
+    bc.setAuto(false);
+    for (let i = 0; i < 10; i++)
+        bc.reportCost(8); // would shrink several times in auto mode
+    equal(bc.budget, 400, 'sustained breach does not shrink a manual budget');
+    for (let i = 0; i < 60; i++)
+        bc.reportCost(0.5);
+    equal(bc.budget, 400, 'cheap frames do not grow a manual budget');
+    // The user owns the value: setting it through the manual
+    // budget field must hold.
+    bc.budget = 3000;
+    bc.reportCost(8);
+    equal(bc.budget, 3000, 'the user value survives expensive ticks');
+});
+
+test('auto mode resumes shrink and recover after a manual spell', () => {
+    const bc = new BudgetController({ initial: 400, min: 50, max: 8000 });
+    bc.setAuto(false);
+    bc.budget = 3000;
+    bc.setAuto(true);
+    // Re-anchored at the schema default: recovery stops there,
+    // and expensive frames shrink from 400, not from the stale
+    // manual 3000.
+    for (let i = 0; i < 3; i++)
+        bc.reportCost(8);
+    ok(bc.budget < 400, `shrunk from the re-anchored default, got ${bc.budget}`);
+});
+
 test('budget recovers during normal use, not only near-idle', () => {
     // Journal reality check: active desktop use runs the tick at
     // ~2.0-3.0ms - below the 3ms shrink limit. The recovery bar must

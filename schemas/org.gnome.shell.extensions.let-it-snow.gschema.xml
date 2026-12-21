@@ -90,9 +90,14 @@
     </key>
     <key name="watchdog-budget" type="i">
       <default>400</default>
-      <range min="50" max="2000"/>
+      <range min="50" max="8000"/>
       <summary>Particle budget</summary>
-      <description>Maximum particles; the watchdog tunes this automatically based on frame cost.</description>
+      <description>Maximum particles; the watchdog tunes this automatically based on frame cost while automatic performance is on, and the user owns it while off.</description>
+    </key>
+    <key name="auto-performance" type="b">
+      <default>true</default>
+      <summary>Automatic performance</summary>
+      <description>Let the watchdog shrink and grow the particle budget with the frame cost; when off, the particle budget setting is used as-is.</description>
     </key>
     <key name="weather-source" enum="org.gnome.shell.extensions.let-it-snow.weather-source">
       <default>'manual'</default>
