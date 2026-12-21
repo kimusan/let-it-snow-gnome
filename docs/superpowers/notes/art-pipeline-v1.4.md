@@ -1,29 +1,48 @@
 # Art pipeline: v1.4 action rows (user spec, awaiting sprites)
 
+## Authoritative character mapping (user, Dec 21 2026)
+
+- gnome1 = Pip (blue hat)
+- gnome2 = Moss (green hat)
+- gnome3 = Brum (red hat)
+- gnome4 = Tova (purple/pink hat)
+- gnome5 = Freja (turquoise hat, the girl)
+- gnome6 = Nils (yellow hat, the boy)
+
 New rows for EXISTING personalities - no new cast members. Some
 actions are personality-specific. All rows are 4 frames, same
 sprite size/canvas conventions as the existing sheets.
 
-## The rows
+## The delivered sheets (all six personalities)
 
-- Kite flying - windy/stormy days, kite drawn close (fits the
-  usual sprite box). ONLY Nils (gnome5, the boy).
-- Hat blown off - wind gust takes the hat; the gnome runs it
-  down and catches it in the air. The chase should play at a
-  faster ground speed than a stroll (brain: per-action speed
-  multiplier, like the 2x scurry).
-- Walking with sunglasses - dry/sunny-day walk variant.
-- Walking with umbrella open - rain-day walk variant, with an
-  umbrella-blown-inside-out frame spliced into the sequence to
-  vary it on windy days.
-- Snowball throw - 4-frame throw sequence; a real snowball
-  projectile must leave the sprite at the hand-release frame,
-  fly a ballistic arc, and land with a real effect (mass-
-  carrying event particle, same machinery as the shovel toss).
-  Currently "just for the fun of it" - thrown into the open.
-- OPTIONAL, user may add if aiming is feasible: a snow-splash-
-  in-the-face row for ALL gnomes, shown when a snowball thrown
-  by another gnome hits them (well-timed).
+- gnome*-3: single 4-frame row (measured): Pip+Freja hat
+  blown off and caught mid-air (chase at 2x stroll speed);
+  Moss wind-fighting walk; Brum+Tova umbrella inside-out;
+  Nils kite (self-contained in the sprite: plain walk, then
+  2-3 kite loops mid-stroll, then plain walk again).
+- gnome*-4: 4x3 (measured): sunglasses walk (sunny), umbrella
+  walk (rain), snowball throw (snow fights). All six.
+- gnome*-5: single 4-frame row: hit-in-the-face reaction for
+  snowball fights. All six. (The user first called this -6;
+  it is -5 on disk.)
+
+## Behavior rulings from the conversation
+
+- Kite (Nils): mid-stroll splice - plain walk, 2-3 kite loops,
+  plain walk again; the kite is self-contained in the sprite.
+- Hat blown off (Pip, Freja): wind-gust triggered; chase plays
+  at ~2x stroll speed (like departures' scurry).
+- Umbrella inside-out (Brum, Tova): spliced into the umbrella
+  walk on rain + windy days to vary it.
+- Sunglasses walk: sunny days (live-weather dry days; manual
+  mode offers only snow/rain, so manual users never see it).
+- Umbrella walk: rain days, all six.
+- Wind-fighting walk: Moss only, windy days.
+- Snowball fight choreography (user pick): retaliation with a
+  cap (victim throws back, short exchange of ~2-3 balls) PLUS
+  the occasional aimless joy-toss so single-gnome visits still
+  see a throw. Aimless toss was the original "for the fun of
+  it" intent; the -5 hit rows make aimed hits possible.
 
 ## Mechanical implications (for the design round)
 
