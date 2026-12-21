@@ -951,14 +951,17 @@ export class Gnome {
     }
 }
 
-// Population cadence (spec): first arrival after 60s idle, each
-// further gnome 45s after the previous ARRIVAL (not per present
-// gnome - that would instantly backfill the panel the moment a
-// visit ends), at most 3 concurrent (one per personality). User
-// activity resets the phase; departures free concurrency slots
-// so long idle stretches see a spaced trickle of visits.
-const FIRST_ARRIVAL_MS = 60000;
-const ARRIVAL_STEP_MS = 45000;
+// Population cadence: first arrival after 30s idle, each further
+// gnome 20s after the previous ARRIVAL (not per present gnome -
+// that would instantly backfill the panel the moment a visit
+// ends), at most 3 concurrent (one per personality). Visits run
+// ~15-30s, so this spacing typically holds 2-3 gnomes at once
+// during a longer idle stretch - company enough for snowball
+// fights (the 60s/45s cadence almost never overlapped two
+// visits; live-round finding). User activity resets the phase;
+// departures free concurrency slots.
+const FIRST_ARRIVAL_MS = 30000;
+const ARRIVAL_STEP_MS = 20000;
 const MAX_CONCURRENT = 3;
 // Six looks as of v1.3: three grown gnomes, a lady, and two kids
 // (boy and girl; gnome5/6). One visit per personality, max three

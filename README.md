@@ -67,11 +67,11 @@ How it behaves:
 ## Gnomes
 
 Small gnomes occasionally drop in — but only while the computer
-is idle. Leave the machine alone for about a minute and the first
-one parachutes down from the top of the screen; the longer the
-idle stretch, the more join (up to three at a time, chosen from a
-cast of six — three grown gnomes, a lady, and two kids, the kids
-a head shorter than the grown-ups). They prefer landing where
+is idle. Leave the machine alone for about half a minute and the
+first one parachutes down from the top of the screen; the longer
+the idle stretch, the more join (up to three at a time, chosen
+from a cast of six — three grown gnomes, a lady, and two kids,
+the kids a head shorter than the grown-ups). They prefer landing where
 snow has piled up — the panel, or the top edge of a window — and
 the moment you touch the keyboard or mouse they finish what they
 are doing and leave.

@@ -170,9 +170,9 @@ test('persistent snow does not chain shovel stints forever', () => {
     ok(done, `visit never ended (state=${g._state}, loops=${g._loopsLeft})`);
 });
 
-test('director sends no one before 60s idle and when master off', () => {
+test('director sends no one before 30s idle and when master off', () => {
     const d = new GnomeDirector({ random: seqRandom(0) });
-    let r = d.update(1000, { idleMs: 30000, active: false,
+    let r = d.update(1000, { idleMs: 20000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 0);
     r = d.update(1000, { idleMs: 90000, active: false,
@@ -180,57 +180,57 @@ test('director sends no one before 60s idle and when master off', () => {
     equal(r.arrivals.length, 0);
 });
 
-test('director spaces arrivals 45s apart, caps at 3 concurrent', () => {
+test('director spaces arrivals 20s apart, caps at 3 concurrent', () => {
     const d = new GnomeDirector({ random: seqRandom(0, 1, 2, 0) });
-    let r = d.update(1000, { idleMs: 60000, active: false,
+    let r = d.update(1000, { idleMs: 30000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
-    equal(r.arrivals.length, 1); // first at 60s idle
-    r = d.update(1000, { idleMs: 90000, active: false,
+    equal(r.arrivals.length, 1); // first at 30s idle
+    r = d.update(1000, { idleMs: 40000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [{}] });
-    equal(r.arrivals.length, 0); // only 30s since the last arrival
-    r = d.update(1000, { idleMs: 105000, active: false,
+    equal(r.arrivals.length, 0); // only 10s since the last arrival
+    r = d.update(1000, { idleMs: 50000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [{}] });
-    equal(r.arrivals.length, 1); // 45s since the last arrival
-    r = d.update(1000, { idleMs: 150000, active: false,
+    equal(r.arrivals.length, 1); // 20s since the last arrival
+    r = d.update(1000, { idleMs: 70000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [{}, {}] });
     equal(r.arrivals.length, 1); // third
-    r = d.update(1000, { idleMs: 200000, active: false,
+    r = d.update(1000, { idleMs: 90000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [{}, {}, {}] });
     equal(r.arrivals.length, 0); // max 3 concurrent
 });
 
 test('departures free concurrency for a spaced refill', () => {
     const d = new GnomeDirector({ random: seqRandom(0, 1, 0) });
-    d.update(16, { idleMs: 60000, active: false,
+    d.update(16, { idleMs: 30000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
-    d.update(16, { idleMs: 105000, active: false,
+    d.update(16, { idleMs: 50000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [{}] });
     // Both leave; the director reports them and the glue discards
     // them, so the next update sees an empty panel.
-    let r = d.update(16, { idleMs: 110000, active: false,
+    let r = d.update(16, { idleMs: 55000, active: false,
         masterEnabled: true, creaturesEnabled: true,
         population: [{ _state: 'gone' }, { _state: 'gone' }] });
     equal(r.departures.length, 2);
     // Only 5s since the last arrival: no instant backfill.
-    r = d.update(16, { idleMs: 120000, active: false,
+    r = d.update(16, { idleMs: 60000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 0);
-    // 45s past the last arrival: a fresh gnome may come.
-    r = d.update(16, { idleMs: 151000, active: false,
+    // 20s past the last arrival: a fresh gnome may come.
+    r = d.update(16, { idleMs: 71000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 1);
 });
 
 test('activity resets the arrival clock', () => {
     const d = new GnomeDirector({ random: seqRandom(0) });
-    d.update(1000, { idleMs: 50000, active: false,
+    d.update(1000, { idleMs: 20000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
-    d.update(1000, { idleMs: 55000, active: true,
+    d.update(1000, { idleMs: 25000, active: true,
         masterEnabled: true, creaturesEnabled: true, population: [] });
-    let r = d.update(1000, { idleMs: 20000, active: false,
+    let r = d.update(1000, { idleMs: 10000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 0); // idle restarted, not cumulative
-    r = d.update(1000, { idleMs: 61000, active: false,
+    r = d.update(1000, { idleMs: 31000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 1);
 });
@@ -690,7 +690,7 @@ test('every fall entry records the fall start line', () => {
 
 test('the cast spans six personalities', () => {
     const d = new GnomeDirector({ random: seqRandom(0.99) });
-    const r = d.update(1000, { idleMs: 60000, active: false,
+    const r = d.update(1000, { idleMs: 30000, active: false,
         masterEnabled: true, creaturesEnabled: true, population: [] });
     equal(r.arrivals.length, 1);
     equal(r.arrivals[0], 5); // the girl is a legal arrival
