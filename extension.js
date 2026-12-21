@@ -111,10 +111,14 @@ export default class LetItSnowExtension extends Extension {
                 const wind = this._controller
                     ? this._controller.windVelocity : null;
                 return {
-                    // In always mode the idle gate is dropped for the
-                    // brain (master/creatures toggles still remove
-                    // everyone): gnomes visit, stroll, and fight
-                    // while you work.
+                    // In always mode the idle gate is dropped: the
+                    // brain still receives active:false (so nobody
+                    // leaves when you type), and the gnome layer
+                    // feeds it a synthetic ever-growing idle clock
+                    // so arrivals cadence off wall time - a user
+                    // who keeps working still gets visits.
+                    always: this._settings.get_string('gnome-show-mode') ===
+                        'always',
                     active: this._settings.get_string('gnome-show-mode') ===
                         'always' ? false
                         : this._idleMonitor.get_idletime() < 10000,

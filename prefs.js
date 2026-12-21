@@ -40,7 +40,7 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
             [['fixed', 'Fixed'], ['variable', 'Variable']]);
         windGroup.add(dirModeRow);
         const directionRow = this._spinRow(settings, 'wind-direction', 'Direction (degrees)',
-            0, 359, 1);
+            'Compass direction the wind blows towards', 0, 359, 1);
         windGroup.add(directionRow);
         const gustsRow = this._switchRow(settings, 'gusts-enabled', 'Gusts',
             'Occasional stronger bursts from varying directions');
@@ -61,16 +61,16 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
             'Small gnomes occasionally walk along the panel while the computer is idle'));
         creaturesGroup.add(this._spinRow(settings, 'gnome-idle-delay', 'Idle delay',
             'Seconds of idle time before the first gnome arrives',
-            5, 600, 5));
+            5, 600, 5, 'seconds'));
         creaturesGroup.add(this._spinRow(settings, 'gnome-arrival-spacing', 'Arrival spacing',
             'Seconds between gnome arrivals, counted from the last arrival',
-            5, 300, 5));
+            5, 300, 5, 'seconds'));
         creaturesGroup.add(this._spinRow(settings, 'gnome-max-concurrent', 'Maximum gnomes at once',
             'How many gnomes may visit at the same time',
-            1, 5, 1));
+            1, 5, 1, 'gnomes'));
         creaturesGroup.add(this._spinRow(settings, 'gnome-size', 'Gnome size',
             'Gnome height as a percentage of the size derived from the dock',
-            50, 200, 5));
+            50, 200, 5, '%'));
         creaturesGroup.add(this._comboRow(settings, 'gnome-show-mode', 'Show gnomes', [
             ['idle-only', 'Only while idle'],
             ['always', 'Always (they will happily fight while you work)'],
@@ -230,9 +230,10 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         return row;
     }
 
-    _spinRow(settings, key, title, subtitle, min, max, step) {
+    _spinRow(settings, key, title, subtitle, min, max, step, unit) {
         // The adjustment's value binds straight to the int key;
-        // gsettings/dconf edits reflect through the bind.
+        // gsettings/dconf edits reflect through the bind. A unit
+        // label in the suffix slot says what the number means.
         const row = new Adw.SpinRow({
             title, subtitle,
             adjustment: new Gtk.Adjustment({
@@ -240,6 +241,8 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
                 step_increment: step, page_increment: step * 10,
             }),
         });
+        if (unit)
+            row.add_suffix(new Gtk.Label({ label: unit, use_markup: false }));
         settings.bind(key, row, 'value', Gio.SettingsBindFlags.DEFAULT);
         return row;
     }
@@ -276,17 +279,6 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         });
         row.add_suffix(scale);
         settings.bind(key, adjustment, 'value', Gio.SettingsBindFlags.DEFAULT);
-        return row;
-    }
-
-    _spinRow(settings, key, title, min, max, step) {
-        const row = new Adw.ActionRow({ title });
-        const spin = new Gtk.SpinButton({
-            adjustment: new Gtk.Adjustment({ lower: min, upper: max, step_increment: step }),
-            hexpand: true,
-        });
-        row.add_suffix(spin);
-        settings.bind(key, spin, 'value', Gio.SettingsBindFlags.DEFAULT);
         return row;
     }
 }

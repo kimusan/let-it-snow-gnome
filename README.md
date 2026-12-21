@@ -80,7 +80,7 @@ Their visiting habits are yours to tune in preferences, under
 Creatures: how long the machine must be idle before the first one
 arrives, how quickly the others follow, how many may visit at
 once, and how tall they are (as a percentage of the dock's
-height — the same control keeps them sharp on HiDPI screens).
+height — and they are drawn sharp on HiDPI screens at any size).
 There is also a show mode: "Only while idle" is the default
 behavior described above, while "Always" drops the idle gate
 entirely — gnomes will visit, stroll, and have snowball fights

@@ -155,6 +155,9 @@ export class GnomeLayer {
             { x: 0, y: 0, destX: 0 }, { x: 0, y: 0, destX: 0 }];
         this._timer = 0;
         this._ticker = null;
+        // Synthetic idle clock for always mode (wall-time based);
+        // zero whenever the mode is off.
+        this._alwaysIdleMs = 0;
         this._journalAcc = 0;
         this._journalCostUs = 0;
         this._journalTicks = 0;
@@ -231,6 +234,11 @@ export class GnomeLayer {
             this._ballTex = makeBallTexture(BALL_R, this._texScale);
             this._textures = textures;
             this._texOk = textures.some(t => t !== null);
+            // A reload that loses every personality would leave
+            // actors frozen mid-screen (_tick early-returns when
+            // texOk is false): cull for consistency instead.
+            if (!this._texOk)
+                this._cullAll();
         } catch (e) {
             console.warn(`[let-it-snow] gnomes: art reload failed: ${e.message}`);
         }
@@ -372,10 +380,13 @@ export class GnomeLayer {
             // no dash reachable
         }
         h = Math.max(MIN_H, Math.min(MAX_H, h));
+        const size = this._gnomeParams
+            ? this._gnomeParams().sizePercent : 100;
+        if (size === 100)
+            return h; // byte-identical to the pre-knob path
         // The size knob (50-200% of the derived height), clamped
         // to sane absolute bounds so 200% of the tallest dock
         // does not produce a giant.
-        const size = this._gnomeParams ? this._gnomeParams().sizePercent : 100;
         return Math.max(24, Math.min(140, Math.round(h * size / 100)));
     }
 
@@ -385,7 +396,18 @@ export class GnomeLayer {
         if (!this._texOk)
             return; // no personality loaded; enable() logged it
 
-        const idleMs = shell.idleMonitor.get_idletime();
+        // Always mode: the brain's arrival gate reads idleMs, but
+        // real idle time would still require 30s of doing nothing
+        // - defeating the mode's promise. Feed a synthetic clock
+        // grown by wall time instead; it resets the moment the
+        // mode is off, restoring the real idle semantics.
+        let idleMs = shell.idleMonitor.get_idletime();
+        if (world.always) {
+            this._alwaysIdleMs += dtMs;
+            idleMs = this._alwaysIdleMs;
+        } else {
+            this._alwaysIdleMs = 0;
+        }
         const overview = shell.overview.visible;
         const world = this._worldProvider();
 
