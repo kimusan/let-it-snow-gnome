@@ -53,6 +53,9 @@ const HANGON_V = 400;
 const HANGON_RELEASE_V = 300;
 const DISLODGE_V = 1200;
 const DISLODGE_MS = 250;
+// v1.4: walk variants key on the weather bundle. A "windy day"
+// starts at this strength; rain outranks windy, sunny comes last.
+const WINDY_STRENGTH = 0.4;
 
 function pickAction(snowing, groundHasSnow, random) {
     // Shovel needs snow in the sky AND on the ground: mime-digging
@@ -251,6 +254,26 @@ export class Gnome {
             }
         }
         return bestX;
+    }
+
+    /** Weather-keyed stroll variant: rain > windy > sunny, each
+     * gated on the personality's textures, plain walk otherwise.
+     * Used everywhere a grounded gnome walks (entering, leaving,
+     * relocation, fallbacks). */
+    _walkAction(world) {
+        // Pre-v1.4 worlds only said snowing; not snowing meant
+        // rain (manual mode offers nothing else).
+        const rain = world.rain !== undefined ? world.rain
+            : !world.snowing;
+        if (rain && this._hasAction(ACTIONS.indexOf('umbrella-walk')))
+            return ACTIONS.indexOf('umbrella-walk');
+        if ((world.windStrength ?? 0) >= WINDY_STRENGTH &&
+            this._hasAction(ACTIONS.indexOf('wind-walk')))
+            return ACTIONS.indexOf('wind-walk');
+        if (world.sunny &&
+            this._hasAction(ACTIONS.indexOf('sunglasses-walk')))
+            return ACTIONS.indexOf('sunglasses-walk');
+        return ACTIONS.indexOf('walk');
     }
 
     _walk(dtMs, target, speed) {
@@ -520,7 +543,7 @@ export class Gnome {
             // in the shovelling pose reads wrong (v1.3 review M9).
             out.action = this._state === 'acting' && this._action !== null &&
                 this._relocateTo === null
-                ? this._action : ACTIONS.indexOf('walk');
+                ? this._action : this._walkAction(world);
             out.frame = this._frame;
         }
         out.visible = this._state !== 'gone' && !this._hidden;

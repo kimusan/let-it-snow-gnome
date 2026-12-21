@@ -814,3 +814,52 @@ test('personality-only actions are masked per personality', () => {
     ok(!limited._hasAction(8)); // not offered
     ok(!limited._hasAction(12)); // not offered
 });
+
+// v1.4: weather-keyed walk variants.
+const WALK_WORLD = { active: false, snowing: false, rain: false,
+    masterEnabled: true, creaturesEnabled: true };
+
+test('rain makes strolling gnomes take the umbrella walk', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s = g.step(500, { ...WALK_WORLD, rain: true });
+    equal(s.action, ACTIONS.indexOf('umbrella-walk'));
+});
+
+test('sunny days bring out the sunglasses walk', () => {
+    const g = new Gnome({ personality: 3, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s = g.step(500, { ...WALK_WORLD, sunny: true });
+    equal(s.action, ACTIONS.indexOf('sunglasses-walk'));
+});
+
+test('windy days: only Moss fights the wind', () => {
+    const moss = new Gnome({ personality: 1, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s = moss.step(500, { ...WALK_WORLD, snowing: true,
+        windStrength: 0.5 });
+    equal(s.action, ACTIONS.indexOf('wind-walk'));
+    const brum = new Gnome({ personality: 2, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s2 = brum.step(500, { ...WALK_WORLD, snowing: true,
+        windStrength: 0.5 });
+    equal(s2.action, ACTIONS.indexOf('walk'));
+});
+
+test('rain outranks windy in the walk variant priority', () => {
+    const moss = new Gnome({ personality: 1, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s = moss.step(500, { ...WALK_WORLD, rain: true,
+        windStrength: 0.6 });
+    equal(s.action, ACTIONS.indexOf('umbrella-walk'));
+});
+
+test('a still day is a plain walk', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    const s = g.step(500, WALK_WORLD);
+    equal(s.action, ACTIONS.indexOf('walk'));
+    // Wind below the windy cutoff also stays plain.
+    const s2 = g.step(500, { ...WALK_WORLD, windStrength: 0.3 });
+    equal(s2.action, ACTIONS.indexOf('walk'));
+});

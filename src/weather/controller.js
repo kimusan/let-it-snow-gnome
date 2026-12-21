@@ -194,14 +194,20 @@ export class WeatherController {
         return entry ? entry.profile : null;
     }
 
+    /** Live wind velocity in px/s (gnome layer: gust signal for
+     * the hat event and weather-keyed walks). Reused object - do
+     * not retain. */
+    get windVelocity() {
+        return this._wind.velocity;
+    }
+
     /**
      * A loose event flake entering the particle system from outside
      * the weather loop (a gnome tossing a shovel-load over his
      * shoulder). Force-spawned like other event flakes so it never
      * vanishes with a full budget; it lands as real snow.
      */
-    spawnEventFlake(x, y, vx, vy, mass = 0) {
-        if (this.failed)
+    spawnEventFlake(x, y, vx, vy, mass = 0) {        if (this.failed)
             return;
         this._particles.spawn(ParticleType.SNOW, x, y, vx, vy,
             { force: true, mass });

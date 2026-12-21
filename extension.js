@@ -87,13 +87,33 @@ export default class LetItSnowExtension extends Extension {
                 overview: Main.overview,
                 layoutManager: Main.layoutManager,
             },
-            worldProvider: () => ({
-                active: this._idleMonitor.get_idletime() < 10000,
-                snowing: this._appliedSnapshot.enabled &&
-                    this._appliedSnapshot.type === 'snow',
-                masterEnabled: this._settings.get_boolean('weather-enabled'),
-                creaturesEnabled: this._settings.get_boolean('creatures-enabled'),
-            }),
+            worldProvider: () => {
+                const s = this._appliedSnapshot;
+                // enabled is masterSwitch && precipitating, so a dry
+                // live day has enabled === false - the mood signals
+                // gate on the master switch and precipitating
+                // directly, not on enabled.
+                const masterOn =
+                    this._settings.get_boolean('weather-enabled');
+                const precip = s.precipitating !== false;
+                const wind = this._controller
+                    ? this._controller.windVelocity : null;
+                return {
+                    active: this._idleMonitor.get_idletime() < 10000,
+                    snowing: masterOn && precip && s.type === 'snow',
+                    // v1.4 weather bundle: sunny is weather on and
+                    // nothing precipitating (live dry days only -
+                    // manual mode has no dry option); rain is a
+                    // precipitating rain report.
+                    sunny: masterOn && !precip,
+                    rain: masterOn && precip && s.type === 'rain',
+                    windStrength: s.windStrength,
+                    windSpeedPx: wind ? Math.hypot(wind.vx, wind.vy) : 0,
+                    windVx: wind ? wind.vx : 0,
+                    masterEnabled: masterOn,
+                    creaturesEnabled: this._settings.get_boolean('creatures-enabled'),
+                };
+            },
         });
         this._gnomeLayer.enable();
 
