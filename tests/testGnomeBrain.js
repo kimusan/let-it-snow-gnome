@@ -46,17 +46,18 @@ test('gnome walks in from the left edge to a spot, then acts', () => {
 
 test('shovelling requires snow in the sky and on the ground', () => {
     // First random 0.5 puts the spot at startX, so it arrives at
-    // once and starts acting.
+    // once and starts acting. The second random (the action pick)
+    // must decline the v1.4 throw branch to reach the shovel.
     const ground = new DepthProfile({ width: 1000, resolution: 6 });
     ground.addSnow(500, 20);
-    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0, 0),
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9, 0, 0),
         startX: 500, facing: 1, ground, landingY: 100,
         speedPxPerSec: 60 });
     for (let i = 0; i < 100; i++)
         g.step(16, { active: false, snowing: true,
             masterEnabled: true, creaturesEnabled: true });
     ok(g._action === ACTIONS.indexOf('shovel'));
-    const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0, 0),
+    const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9, 0, 0),
         startX: 500, facing: 1, ground: bareGround(1000), landingY: 100,
         speedPxPerSec: 60 });
     for (let i = 0; i < 100; i++)
@@ -127,10 +128,11 @@ test('gnome walks off the far side and reports done', () => {
 
 test('shovelling runs for more loops than the other actions', () => {
     // First random 0.5 puts the spot at startX: immediate arrival.
-    // Next random 0 pins the loop count at its minimum.
+    // The second (action pick) declines the throw branch; the next
+    // pins the loop count at its minimum.
     const ground = new DepthProfile({ width: 1000, resolution: 6 });
     ground.addSnow(500, 50);
-    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.9, 0),
         startX: 500, facing: 1, ground, landingY: 100,
         speedPxPerSec: 60 });
     g.step(16, { active: false, snowing: true,
@@ -988,4 +990,172 @@ test('Moss never loses his hat to a gust', () => {
     const s = g.step(125, { ...WALK_WORLD, windSpeedPx: 400,
         windVx: -300 });
     equal(s.action, ACTIONS.indexOf('walk'));
+});
+
+// v1.4: brain-side snowball throws.
+const SNOWY = { active: false, snowing: true, rain: false,
+    masterEnabled: true, creaturesEnabled: true };
+// Ground that yields exactly `perDig` per dig call, tracks calls.
+function digGround(width, perDig) {
+    return {
+        kind: 'panel', width,
+        heightAt: () => 20,
+        dig: () => perDig,
+        addSnow: () => {},
+        totalSnow: () => 100,
+    };
+}
+
+test('a snowy acting pick can be a snowball throw', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._state, 'acting');
+    equal(g._action, ACTIONS.indexOf('snowball-throw'));
+});
+
+test('the throw action only runs one loop', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._loopsLeft, 1);
+});
+
+test('the release digs a real ball at the hand-release frame', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // Frame ticks at 8fps; the release happens on the first
+    // boundary where the frame index is 2 (third frame).
+    let released = 0;
+    let total = 0;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, SNOWY);
+        total++;
+        if (s.throwMass > 0) {
+            released++;
+            equal(s.throwMass, 6);
+        }
+    }
+    equal(released, 1, `released ${released} times in ${total} ticks`);
+});
+
+test('a dry ground releases no ball', () => {
+    const ground = digGround(1000, 0);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    let sawMass = false;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, SNOWY);
+        if (s.throwMass > 0)
+            sawMass = true;
+    }
+    ok(!sawMass, 'no ball from dry ground');
+});
+
+test('aimed throws lead walking targets via their destination', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // Target at surface-local 300 (in range of 500), walking to
+    // 350 - the aim leads to the destination. The brain reuses its
+    // out object, so capture the release scalars at the moment
+    // they are emitted.
+    const targets = [{ x: 300, y: -60, destX: 350 }];
+    let mass = 0, vx = 0;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, { ...SNOWY, targets });
+        if (s.throwMass > 0) {
+            mass = s.throwMass;
+            vx = s.throwVx;
+        }
+    }
+    equal(mass, 6);
+    // solveThrow(fromX=500, fromY=out.y-40, aimX=350, ...) with
+    // T = clamp(|350-500|/500, 0.6, 1.0) = 0.6.
+    equal(vx, (350 - 500) / 0.6);
+});
+
+test('stationary targets are aimed where they stand', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    const targets = [{ x: 300, y: -60, destX: 300 }];
+    let vx = 0;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, { ...SNOWY, targets });
+        if (s.throwMass > 0)
+            vx = s.throwVx;
+    }
+    equal(vx, (300 - 500) / 0.6);
+});
+
+test('no targets in range: the joy-toss goes up and ahead', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // Nearest target out of range: joy-toss instead. The extra
+    // whim roll (random 0.1 < 0.3) would aim - there is nothing
+    // in range to aim at, so the joy-toss fires either way.
+    const targets = [{ x: 5000, y: -60, destX: 5000 }];
+    let mass = 0, vx = 0, vy = 0;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, { ...SNOWY, targets });
+        if (s.throwMass > 0) {
+            mass = s.throwMass;
+            vx = s.throwVx;
+            vy = s.throwVy;
+        }
+    }
+    equal(mass, 6);
+    ok(vx > 0, `joy-toss vx sign matches facing (${vx})`);
+    ok(vy < 0, 'joy-toss goes up');
+});
+
+test('destinationX exposes where the gnome is heading', () => {
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    equal(g.destinationX(), g._spot); // entering: the spot
+    const done = new Gnome({ personality: 0, random: seqRandom(0.5),
+        startX: 500, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    for (let i = 0; i < 200; i++)
+        done.step(125, SNOWY);
+    ok(done._state === 'gone' || done._state === 'leaving' ||
+        done._state === 'acting');
+    if (done._state === 'acting')
+        equal(done.destinationX(), done._x); // acting: where he stands
+});
+
+test('the throw budget spends to zero', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    equal(g._throwsLeft, 2);
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++)
+        g.step(125, SNOWY);
+    equal(g._throwsLeft, 1);
 });

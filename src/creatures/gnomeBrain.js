@@ -69,8 +69,28 @@ const spliceLoops = {
     [ACTIONS.indexOf('inside-out')]: r => 1 + Math.floor(r * 2),
 };
 const hatLoops = r => 1 + Math.floor(r * 2);
+// Snowball throws: range cap, ball mass dug from the ground,
+// release frame (third of the throw row), share of snowy-ground
+// action picks, and the whim chance to lob one anyway.
+const THROW_RANGE_PX = 400;
+const BALL_MASS = 6;
+const RELEASE_FRAME = 2;
+const THROW_PICK_P = 0.25;
+const JOY_WHIM_P = 0.3;
+const THROW_FPS_DIV = 500; // flight-time scale: T = dx / 500
+const THROW_T_MIN = 0.6;
+const THROW_T_MAX = 1.0;
+const THROW_HAND_H = 40; // release height above the feet
+const JOY_VX = [150, 250];
+const JOY_VY = [-350, -250];
 
-function pickAction(snowing, groundHasSnow, random) {
+import { solveThrow } from './snowball.js';
+
+function pickAction(snowing, groundHasSnow, random, canThrow) {
+    // A throw needs snow on the ground and the throw row.
+    if (snowing && groundHasSnow && canThrow &&
+        random.next() < THROW_PICK_P)
+        return ACTIONS.indexOf('snowball-throw');
     // Shovel needs snow in the sky AND on the ground: mime-digging
     // a bare panel is worse than napping (v1.3 ruling).
     if (snowing && groundHasSnow)
@@ -86,6 +106,8 @@ function pickLoops(action, random) {
         // Live-round tuning: a dig deserves a proper work stint
         // (2-3.5s) instead of the blink of the other actions.
         return 4 + Math.floor(random.next() * 4);
+    if (action === ACTIONS.indexOf('snowball-throw'))
+        return 1; // one windup, one release
     return 1 + Math.floor(random.next() * 3);
 }
 
@@ -158,6 +180,10 @@ export class Gnome {
         this._hatDone = false; // at most one hat event per visit
         this._hatFramesLeft = 0;
         this._windBase = 0;
+        // Throw budget: 2 balls per visit (retaliation can grant a
+        // third; see hitBy, task 6).
+        this._throwsLeft = 2;
+        this._releasedThisLoop = false;
         // Feet: stage y, smoothed toward the pile surface.
         this._feetY = landingY;
         // Airborne: parachute descent, sway clock and landing
@@ -185,7 +211,7 @@ export class Gnome {
         // Reused per-step result: no per-step allocations.
         this._out = { x: 0, y: 0, airborneY: 0, facing: 1, action: 0,
             frame: 0, visible: true, done: false, toss: 0,
-            landed: false };
+            landed: false, throwMass: 0, throwVx: 0, throwVy: 0 };
     }
 
     /** Glue re-anchors the gnome when its surface moves or a
@@ -252,10 +278,75 @@ export class Gnome {
         return this._ground.totalSnow() >= CLEARED_H;
     }
 
+    /** Where the gnome is heading, in surface-local x - the glue
+     * builds throw-target candidates from it (lead the target). */
+    destinationX() {
+        if (this._state === 'entering')
+            return this._spot;
+        if (this._state === 'stepOff')
+            return this._stepOffTarget;
+        return this._x;
+    }
+
     /** Action-mask lookup: false means no textures / not this
      * personality's move - every selection goes through it. */
     _hasAction(a) {
         return this._avail.has(a);
+    }
+
+    /** The hand-release: digs a real ball from the ground and
+     * emits launch parameters + mass. Called at a frame boundary
+     * whose frame index is RELEASE_FRAME. Aims at the led
+     * position of the nearest in-range target, or joy-tosses. */
+    _releaseThrow(out, world) {
+        this._releasedThisLoop = true;
+        this._throwsLeft--;
+        const moved = this._ground.dig(this._x - DIG_HALF_W,
+            this._x + DIG_HALF_W, BALL_MASS);
+        if (moved <= 0)
+            return; // dry ground under him: no ball, honest to it
+        out.throwMass = moved;
+        // Nearest target within range; on a whim, lob anyway.
+        let aimX = null;
+        const targets = world.targets;
+        if (targets && targets.length > 0) {
+            let bestD = THROW_RANGE_PX;
+            for (const t of targets) {
+                const d = Math.abs(t.x - this._x);
+                if (d < bestD) {
+                    bestD = d;
+                    aimX = t;
+                }
+            }
+            if (aimX !== null &&
+                this._random.next() < JOY_WHIM_P)
+                aimX = null;
+        }
+        const fromX = this._x;
+        const fromY = out.y - THROW_HAND_H;
+        if (aimX === null) {
+            // Joy-toss: up and ahead, for the fun of it.
+            out.throwVx = this._facing * (JOY_VX[0] +
+                this._random.next() * (JOY_VX[1] - JOY_VX[0]));
+            out.throwVy = JOY_VY[0] +
+                this._random.next() * (JOY_VY[1] - JOY_VY[0]);
+            return;
+        }
+        // Lead the target: aim where he is going, capped so the
+        // lead never overshoots a slow walker by the full walk.
+        let lead = aimX.x;
+        const dest = aimX.destX;
+        if (dest !== undefined && dest !== aimX.x) {
+            const d = Math.abs(dest - aimX.x);
+            lead = dest;
+            if (d > 150)
+                lead = aimX.x + Math.sign(dest - aimX.x) * 150;
+        }
+        const T = Math.min(THROW_T_MAX,
+            Math.max(THROW_T_MIN, Math.abs(lead - fromX) / THROW_FPS_DIV));
+        const v = solveThrow(fromX, fromY, lead, aimX.y, T);
+        out.throwVx = v.vx;
+        out.throwVy = v.vy;
     }
 
     /** Nearest-ish snowy spot within +-RELOCATE_RANGE of x: the
@@ -378,6 +469,9 @@ export class Gnome {
         const out = this._out;
         out.toss = 0;
         out.landed = false;
+        out.throwMass = 0;
+        out.throwVx = 0;
+        out.throwVy = 0;
         if (!world.masterEnabled || !world.creaturesEnabled) {
             // Gone for good: the director culls us, the glue
             // destroys the actor.
@@ -552,8 +646,10 @@ export class Gnome {
                     // An overlay does not survive the arrival.
                     this._overlay = 0;
                     this._overlayFramesLeft = 0;
+                    this._releasedThisLoop = false;
                     this._action = pickAction(world.snowing,
-                        this._groundHasSnow(), this._random);
+                        this._groundHasSnow(), this._random,
+                        this._hasAction(ACTIONS.indexOf('snowball-throw')));
                     this._actionSnowing = world.snowing;
                     this._loopsLeft = pickLoops(this._action, this._random);
                     this._loopFrame = 0;
@@ -576,12 +672,21 @@ export class Gnome {
                     if (this._relocateTo !== null)
                         break;
                 }
+                if (this._action === ACTIONS.indexOf('snowball-throw')) {
+                    // Hand-release: once per loop, on the boundary
+                    // that lands on the release frame, budget left.
+                    if (boundary && this._frame === RELEASE_FRAME &&
+                        !this._releasedThisLoop &&
+                        this._throwsLeft > 0)
+                        this._releaseThrow(out, world);
+                }
                 if (boundary && this._loopFrame % FRAMES_PER_LOOP === 0) {
                     this._loopsLeft--;
                     if (this._loopsLeft <= 0) {
                         this._state = 'leaving';
                         break;
                     }
+                    this._releasedThisLoop = false;
                     // A weather flip re-picks the action with a fresh
                     // budget; unchanged weather only counts the loops
                     // down (resetting every loop would chain stints
@@ -589,7 +694,9 @@ export class Gnome {
                     if (world.snowing !== this._actionSnowing) {
                         this._actionSnowing = world.snowing;
                         this._action = pickAction(world.snowing,
-                            this._groundHasSnow(), this._random);
+                            this._groundHasSnow(), this._random,
+                            this._hasAction(
+                                ACTIONS.indexOf('snowball-throw')));
                         this._loopsLeft = pickLoops(this._action, this._random);
                     }
                 }
