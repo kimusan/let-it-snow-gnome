@@ -14,6 +14,7 @@ import './testWeatherMap.js';
 import './testDisplay.js';
 import './testGnomeBrain.js';
 import './testSnowball.js';
+import './testGnomePacks.js';
 import './testWatchdog.js';
 
 const result = runAll();

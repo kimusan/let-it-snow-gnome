@@ -59,44 +59,11 @@ const THROW_HAND_H = 40; // release height above the feet (brain)
 const SPLAT_FLAKES = 3;
 const SPLAT_VX = 30;
 const SPLAT_VY = [40, 120];
-// Which sheet and row holds each action's 4 frames; the index IS
-// the ACTIONS index (gnomeBrain.js). 'main' = gnomeN.png, the
-// strings are the auxiliary sheet suffixes.
-const SHEET_ROWS = [
-    { sheet: 'main', row: 0 },  // walk
-    { sheet: 'main', row: 1 },  // shovel
-    { sheet: 'main', row: 2 },  // umbrella
-    { sheet: 'main', row: 3 },  // sleep
-    { sheet: '-2', row: 0 },    // parachute
-    { sheet: '-2', row: 1 },    // hang-on
-    { sheet: '-4', row: 0 },    // sunglasses-walk
-    { sheet: '-4', row: 1 },    // umbrella-walk
-    { sheet: '-3', row: 0 },    // wind-walk
-    { sheet: '-3', row: 0 },    // hat-sequence
-    { sheet: '-3', row: 0 },    // kite
-    { sheet: '-3', row: 0 },    // inside-out
-    { sheet: '-4', row: 2 },    // snowball-throw
-    { sheet: '-5', row: 0 },    // hit-face
-];
-
-// Character-scale factors per sheet family, per personality
-// (index = personality, gnome1..gnome6), measured from the
-// delivered art: median torso width vs each main sheet's walk
-// row, cross-checked against bottom-band width and frame height
-// so POSES (hang-on's spread eagle, the throw stance) do not read
-// as scale. The delivered sheets are NOT one uniform scale
-// (live-round finding: gnomes visibly grew) - Pip's hat row and
-// Brum's inside-out are walk-scale, the other -3 rows and every
-// -5 hit-face row are drawn ~2x, the -4 family ~1.2x. The -2
-// family is walk-scale (1.0). Rendering divides these out so the
-// character body matches his walking size everywhere; props may
-// still extend above him.
-const SHEET_SCALE = {
-    '-2': [1, 1, 1, 1, 1, 1],
-    '-3': [1, 2, 1, 2, 2, 1.8],
-    '-4': [1.2, 1.2, 1.2, 1.2, 1.2, 1.2],
-    '-5': [2.3, 2.1, 2.0, 2.3, 2.1, 2.2],
-};
+// Packed art (tools/pack-gnome-sheets.py): one PNG+JSON per
+// personality in gnomes/packed/, action rows in ACTIONS order.
+// Uniform character scale is baked at build time - the row list
+// in the JSON is the only per-personality art knowledge here.
+const PACKED_DIR = ['gnomes', 'packed'];
 
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
@@ -264,72 +231,49 @@ export class GnomeLayer {
     }
 
     _loadPersonality(dir, p) {
-        // Five sheet families per personality, each action's 4
-        // frames addressed by SHEET_ROWS. The main sheet and -2
-        // are mandatory (a missing one fails the personality, as
-        // in v1.3); -3/-4/-5 are optional - a missing one leaves
-        // its actions without textures (null slots) and the
-        // availability mask drops them, so the feature degrades
-        // per personality instead of dying (review M1).
-        //
-        // The character is drawn at one scale across the auxiliary
-        // sheets - a frame is taller only because something towers
-        // over the gnome (parachute canopy, hat in mid-air,
-        // umbrella overhead, kite) - so -2/-3/-4/-5 scale by the
-        // MAIN sheet's walk-row height, not each frame's own
-        // height: scaling a 430px parachute frame to the 48px feet
-        // line would shrink the gnome under the canopy to ~60% of
-        // his walking size (live-round finding). Main-sheet rows
-        // keep v1.3's per-frame scaling (the shipped look).
-        const main = this._openSheet(dir, `gnome${p + 1}`);
-        const sheets = {
-            main,
-            '-2': this._openSheet(dir, `gnome${p + 1}-2`),
-        };
-        for (const suffix of ['-3', '-4', '-5']) {
-            const s = this._tryOpenSheet(dir, `gnome${p + 1}${suffix}`);
-            if (!s)
-                console.warn(`[let-it-snow] gnomes: gnome${p + 1}` +
-                    `${suffix} sheet unavailable - its actions degrade`);
-            sheets[suffix] = s;
-        }
+        // One packed file per personality (built by
+        // tools/pack-gnome-sheets.py from the pristine sheets in
+        // gnomes/src/): the JSON's rows list is the source of
+        // truth for which actions have art - a row the packer
+        // omitted (optional source sheet missing) leaves that
+        // action without textures and the availability mask drops
+        // it, so the feature degrades per action. Rows 0-5 (main
+        // and -2 sources) keep v1.3 per-frame scaling - a frame is
+        // taller only because something towers over the gnome
+        // (parachute canopy, hang-on pose) and the shipped look
+        // scales by the frame itself. Auxiliary rows (6-13) are
+        // baked to walk scale, so they scale by the packed walk
+        // row's height only.
+        const packed = this._openPacked(dir, p);
         let walkRefH = 0;
         for (let f = 0; f < 4; f++)
-            walkRefH += main.cfg.frames[f].h;
+            walkRefH += packed.cfg.frames[f].h;
         walkRefH = Math.max(1, walkRefH / 4);
         const feetH = this._feetHeight() * PERSONALITY_SCALE[p];
         const perAction = [];
         const avail = [];
-        for (let a = 0; a < SHEET_ROWS.length; a++) {
-            const { sheet, row } = SHEET_ROWS[a];
-            const src = sheets[sheet];
-            if (!src) {
+        for (let a = 0; a < ACTIONS.length; a++) {
+            const r = packed.cfg.rows.indexOf(a);
+            if (r < 0) {
                 perAction.push(null);
                 continue;
             }
             const frames = [];
             for (let f = 0; f < 4; f++) {
-                const fr = src.cfg.frames[row * 4 + f];
+                const fr = packed.cfg.frames[r * 4 + f];
                 if (!fr)
-                    break; // truncated sheet: degrade this action
+                    break; // truncated pack: degrade this action
                 // Downscale at load: full-res textures across six
                 // personalities would cost tens of MB of GPU
-                // memory. Aux sheets divide out their drawn
-                // character scale (SHEET_SCALE) so the body
-                // renders at walk size.
-                const refH = sheet === 'main' ? fr.h
-                    : walkRefH * SHEET_SCALE[sheet][p];
-                frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
-                    Math.min(1, feetH / refH)));
+                // memory.
+                const refH = a <= 5 ? fr.h : walkRefH;
+                frames.push(premultiplyCopy(packed.img, fr.x, fr.y,
+                    fr.w, fr.h, Math.min(1, feetH / refH)));
             }
             if (frames.length === 4) {
                 perAction.push(frames);
                 avail.push(a);
             } else {
-                // A structurally valid JSON with too few frames
-                // must not take the whole personality down with a
-                // throw mid-loop (review M9): the action degrades
-                // like a missing sheet.
                 perAction.push(null);
             }
         }
@@ -340,21 +284,12 @@ export class GnomeLayer {
         return perAction;
     }
 
-    _openSheet(dir, name) {
-        const img = GdkPixbuf.Pixbuf.new_from_file(
-            GLib.build_filenamev([dir, 'gnomes', `${name}.png`]));
-        const cfg = JSON.parse(GLib.file_get_contents(GLib.build_filenamev(
-            [dir, 'gnomes', `${name}.json`]))[1]);
+    _openPacked(dir, p) {
+        const base = GLib.build_filenamev(
+            [dir, ...PACKED_DIR, `gnome${p + 1}`]);
+        const img = GdkPixbuf.Pixbuf.new_from_file(`${base}.png`);
+        const cfg = JSON.parse(GLib.file_get_contents(`${base}.json`)[1]);
         return { img, cfg };
-    }
-
-    /** Optional sheet open: null instead of a throw. */
-    _tryOpenSheet(dir, name) {
-        try {
-            return this._openSheet(dir, name);
-        } catch (e) {
-            return null;
-        }
     }
 
     _feetHeight() {
