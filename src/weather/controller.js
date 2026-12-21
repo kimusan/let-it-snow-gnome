@@ -260,13 +260,16 @@ export class WeatherController {
 
     onFreeEvent(event, entry) {
         if (event.type === 'fall-off') {
+            // The slab leaves the pile's BOTTOM - at the edge line,
+            // like water drips - carrying its real mass so it lands
+            // as snow below, and falling wind-free.
             this._particles.spawn(
                 ParticleType.SNOW,
                 entry.surface.x + event.x,
-                entry.surface.y - entry.profile.heightAt(event.x),
+                entry.surface.y - 2,
                 event.vx,
                 event.vy,
-                { force: true }
+                { force: true, mass: event.amount, noWind: true }
             );
         } else if (event.type === 'drip') {
             this._particles.spawn(

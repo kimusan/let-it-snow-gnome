@@ -221,6 +221,8 @@ export class DepthProfile {
 
         // Edge shedding first: a column at either end dumps its excess
         // over the edge limit before slumping can drain it back.
+        // The tumble impulse is a small sideways nudge only - the
+        // wind never alters the fall (live-round finding).
         for (const i of [0, n - 1]) {
             if (cols[i] > this.edgeLimit) {
                 const amount = cols[i] - this.edgeLimit;
@@ -229,7 +231,7 @@ export class DepthProfile {
                     type: 'fall-off',
                     x: this.columnX(i),
                     amount,
-                    vx: Math.max(-MAX_FLAKE_SPEED, Math.min(MAX_FLAKE_SPEED, (windVx || 0) + (i === 0 ? -30 : 30))),
+                    vx: i === 0 ? -30 : 30,
                     vy: FALL_OFF_SPEED,
                 });
                 this.isDirty = true;

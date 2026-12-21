@@ -42,6 +42,23 @@ function makeController(renderer, settings = SNOW_SETTINGS) {
     return controller;
 }
 
+test('fall-off snow leaves the pile bottom and keeps its mass', () => {
+    // Live-round finding: shedding was invisible - one wind-blown
+    // flake from the pile TOP while the mass silently vanished.
+    // The slab must visibly fall from the edge line (the pile's
+    // bottom, like water drips) and land as real snow.
+    const renderer = new NullRenderer();
+    const controller = makeController(renderer);
+    const entry = controller._profiles.get('win1');
+    controller.onFreeEvent({ type: 'fall-off', x: 10, amount: 25,
+        vx: -30, vy: 100 }, entry);
+    const active = controller._particles._pool.filter(p => p.active);
+    equal(active.length, 1, 'one flake carries the slab');
+    equal(active[0].mass, 25, 'the shed amount rides the flake');
+    ok(active[0].noWind, 'the flake ignores wind');
+    equal(active[0].y, WIN.y - 2, 'spawned at the edge line, not the pile top');
+});
+
 test('snow lands and grows a profile', () => {
     const renderer = new NullRenderer();
     const controller = makeController(renderer);

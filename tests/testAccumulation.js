@@ -31,6 +31,18 @@ test('edge overflow falls off', () => {
     ok(p.heightAt(0) < 60, 'edge column shrank');
 });
 
+test('fall-off snow ignores the wind', () => {
+    // Live-round finding: shed snow streamed sideways in lines
+    // with any wind. Sliding snow leaves the pile with a small
+    // tumble impulse only - the fall itself is wind-free.
+    const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 40, slopeThreshold: 1.0 });
+    p.addSnow(0, 60);
+    const events = p.step(1000, 500);
+    const e = events.filter(ev => ev.type === 'fall-off')[0];
+    ok(e, 'fall-off emitted despite wind');
+    ok(Math.abs(e.vx) <= 30, `no wind in the tumble impulse, got ${e.vx}`);
+});
+
 test('detach removes proportional snow', () => {
     const p = new DepthProfile({ width: 120, resolution: 6, edgeLimit: 1000, slopeThreshold: 10.0 });
     p.addSnow(30, 30);
