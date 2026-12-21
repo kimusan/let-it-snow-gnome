@@ -863,3 +863,129 @@ test('a still day is a plain walk', () => {
     const s2 = g.step(500, { ...WALK_WORLD, windStrength: 0.3 });
     equal(s2.action, ACTIONS.indexOf('walk'));
 });
+
+// v1.4: mid-stroll splices and the gust-blown hat.
+const always = v => ({ next: () => v });
+const SNOWY_WINDY = { active: false, snowing: true, rain: false,
+    windStrength: 0.5, masterEnabled: true, creaturesEnabled: true };
+
+test('Nils splices the kite into a windy stroll, then walks on', () => {
+    const g = new Gnome({ personality: 5, random: always(0.05),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    let kiteFrames = 0;
+    let walkAfter = false;
+    let xAdvanced = true;
+    let prevX = -60;
+    for (let i = 0; i < 120 && g._state !== 'acting'; i++) {
+        const s = g.step(125, SNOWY_WINDY);
+        if (s.action === ACTIONS.indexOf('kite'))
+            kiteFrames++;
+        else if (kiteFrames > 0)
+            walkAfter = true;
+        if (s.x <= prevX && s.action === ACTIONS.indexOf('kite'))
+            xAdvanced = false;
+        prevX = s.x;
+    }
+    // 2 loops (random 0.05 -> 2 + floor(0.1) = 2) of 4 frames, once.
+    equal(kiteFrames, 8, `kite frames: ${kiteFrames}`);
+    ok(walkAfter, 'plain walk resumed after the splice');
+    ok(xAdvanced, 'he keeps strolling while the kite flies');
+});
+
+test('Brum splices the inside-out umbrella in rain plus wind', () => {
+    const g = new Gnome({ personality: 2, random: always(0.05),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    let ioFrames = 0;
+    let umbrellaAfter = false;
+    for (let i = 0; i < 120 && g._state !== 'acting'; i++) {
+        const s = g.step(125, { ...SNOWY_WINDY, rain: true });
+        if (s.action === ACTIONS.indexOf('inside-out'))
+            ioFrames++;
+        else if (ioFrames > 0 &&
+            s.action === ACTIONS.indexOf('umbrella-walk'))
+            umbrellaAfter = true;
+    }
+    // 1 loop (random 0.05 -> 1 + floor(0.1) = 1) of 4 frames.
+    equal(ioFrames, 4, `inside-out frames: ${ioFrames}`);
+    ok(umbrellaAfter, 'umbrella walk resumed after the splice');
+});
+
+test('rain without wind never splices the inside-out row', () => {
+    const g = new Gnome({ personality: 2, random: always(0.05),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    let ioFrames = 0;
+    for (let i = 0; i < 120 && g._state !== 'acting'; i++) {
+        const s = g.step(125, { ...WALK_WORLD, rain: true });
+        if (s.action === ACTIONS.indexOf('inside-out'))
+            ioFrames++;
+    }
+    equal(ioFrames, 0);
+});
+
+test('a weather flip mid-splice does not flicker the sprite', () => {
+    const g = new Gnome({ personality: 5, random: always(0.05),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    // Splice starts at the first frame boundary.
+    let i = 0;
+    let s = g.step(125, SNOWY_WINDY);
+    for (i = 1; i < 40 && s.action !== ACTIONS.indexOf('kite'); i++)
+        s = g.step(125, SNOWY_WINDY);
+    equal(s.action, ACTIONS.indexOf('kite'));
+    // The live poll flips to rain mid-splice: the kite finishes.
+    let flipFlicker = false;
+    let kiteStill = 0;
+    for (; i < 40; i++) {
+        s = g.step(125, { ...SNOWY_WINDY, rain: true });
+        if (s.action === ACTIONS.indexOf('kite'))
+            kiteStill++;
+        else if (kiteStill < 7 && kiteStill > 0)
+            flipFlicker = true; // ended early
+    }
+    equal(kiteStill, 7, `kite continued ${kiteStill} frames after flip`);
+    ok(!flipFlicker, 'splice ran its full spell');
+});
+
+test('a gust takes Pip\'s hat: he runs it down at double speed', () => {
+    // On-surface like a post-touchdown gnome (production gnomes
+    // never stroll at negative x): strolling left toward his spot.
+    const g = new Gnome({ personality: 0, random: always(0.5),
+        startX: 600, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    // Calm ticks: nothing happens, EWMA base stays low. Note: the
+    // brain returns a REUSED out object - capture scalars at once,
+    // never hold the reference across steps.
+    const calm = g.step(125, { ...WALK_WORLD, snowing: true });
+    equal(calm.action, ACTIONS.indexOf('walk'));
+    equal(calm.facing, -1); // strolling left toward the spot
+    const beforeX = g.step(125, { ...WALK_WORLD, snowing: true }).x;
+    // Gust from the left: hat blows right; he flips and runs it
+    // down at 2x stroll speed.
+    const gustWorld = { ...WALK_WORLD, snowing: true,
+        windSpeedPx: 400, windVx: 300 };
+    const hat = g.step(125, gustWorld);
+    equal(hat.action, ACTIONS.indexOf('hat-sequence'));
+    equal(hat.facing, 1);
+    const dx = hat.x - beforeX;
+    ok(Math.abs(dx - 15) < 0.01, `chase speed 2x (dx=${dx})`);
+    // The row plays out (2 loops with random 0.5) and the stroll
+    // resumes; the same gust never re-triggers within the visit.
+    let hatFrames = 1;
+    let backToWalk = false;
+    for (let i = 0; i < 40; i++) {
+        const s = g.step(125, gustWorld);
+        if (s.action === ACTIONS.indexOf('hat-sequence'))
+            hatFrames++;
+        else if (hatFrames > 0)
+            backToWalk = true;
+    }
+    equal(hatFrames, 8, `hat frames: ${hatFrames}`);
+    ok(backToWalk, 'stroll resumed after the catch');
+});
+
+test('Moss never loses his hat to a gust', () => {
+    const g = new Gnome({ personality: 1, random: always(0.5),
+        startX: -60, facing: 1, panelWidth: 1000, speedPxPerSec: 60 });
+    g.step(125, WALK_WORLD);
+    const s = g.step(125, { ...WALK_WORLD, windSpeedPx: 400,
+        windVx: -300 });
+    equal(s.action, ACTIONS.indexOf('walk'));
+});

@@ -56,6 +56,19 @@ const DISLODGE_MS = 250;
 // v1.4: walk variants key on the weather bundle. A "windy day"
 // starts at this strength; rain outranks windy, sunny comes last.
 const WINDY_STRENGTH = 0.4;
+// Hat event: a gust is this many px/s over the smoothed base.
+// The base is an EWMA over every step's wind speed so a steady
+// breeze never reads as a gust; alpha per step.
+const GUST_SPIKE_PX = 150;
+const WIND_BASE_ALPHA = 0.15;
+// Splice loop counts (2-3 kite, 1-2 inside-out, 1-2 hat) and the
+// chance per frame boundary while entering.
+const SPLICE_CHANCE = 0.15;
+const spliceLoops = {
+    [ACTIONS.indexOf('kite')]: r => 2 + Math.floor(r * 2),
+    [ACTIONS.indexOf('inside-out')]: r => 1 + Math.floor(r * 2),
+};
+const hatLoops = r => 1 + Math.floor(r * 2);
 
 function pickAction(snowing, groundHasSnow, random) {
     // Shovel needs snow in the sky AND on the ground: mime-digging
@@ -136,6 +149,15 @@ export class Gnome {
         // Digging bookkeeping: toss cadence and relocation walk.
         this._tossAcc = 0;
         this._relocateTo = null;
+        // v1.4: mid-stroll splice overlay (kite, inside-out), and
+        // the gust-blown hat state with its smoothed wind base.
+        this._overlay = 0; // splice action index, 0 = none
+        this._overlayFramesLeft = 0;
+        this._overlayDone = new Set(); // one splice per entering walk
+        this._hatActive = false;
+        this._hatDone = false; // at most one hat event per visit
+        this._hatFramesLeft = 0;
+        this._windBase = 0;
         // Feet: stage y, smoothed toward the pile surface.
         this._feetY = landingY;
         // Airborne: parachute descent, sway clock and landing
@@ -345,6 +367,10 @@ export class Gnome {
         this._shakeAcc = 0;
         this._frame = 0;
         this._loopFrame = 0;
+        // A fresh entering walk may splice again.
+        this._overlayDone.clear();
+        this._overlay = 0;
+        this._overlayFramesLeft = 0;
         this._out.landed = true;
     }
 
@@ -362,6 +388,13 @@ export class Gnome {
         // Sprite animation runs in every visible state, including
         // the walk; the boundary flag drives loop logic in acting.
         const boundary = this._advanceFrame(dtMs);
+
+        // v1.4 wind sensing: the gust test runs against the base
+        // BEFORE this step's reading folds in, so the gust itself
+        // does not immediately raise the bar it must clear.
+        const windPx = world.windSpeedPx ?? 0;
+        const gustSpike = windPx - this._windBase > GUST_SPIKE_PX;
+        this._windBase += WIND_BASE_ALPHA * (windPx - this._windBase);
 
         const v = world.surfaceVelocity ?? 0;
         const onWindow = this._ground.kind === 'window';
@@ -406,6 +439,51 @@ export class Gnome {
         }
 
         if (!hung) {
+            // Hat event: a gust takes the hat of a grounded gnome
+            // (entering or acting) whose personality has the row.
+            // The hat preempts the state machine; the interrupted
+            // state's fields are untouched and resume by themselves.
+            if (!this._hatActive && !this._hatDone && gustSpike &&
+                (this._state === 'entering' ||
+                    this._state === 'acting') &&
+                this._hasAction(ACTIONS.indexOf('hat-sequence'))) {
+                this._hatActive = true;
+                this._hatDone = true;
+                // Downwind after the hat; the chase runs that way.
+                this._facing = Math.sign(world.windVx ?? 0) ||
+                    this._facing;
+                this._overlay = 0; // a splice cancels for the chase
+                this._overlayFramesLeft = 0;
+                this._hatFramesLeft =
+                    4 * hatLoops(this._random.next());
+                this._frame = 0;
+                this._loopFrame = 0;
+            }
+            if (this._hatActive) {
+                if (this._hatFramesLeft <= 0) {
+                    // The final frame was shown last tick: end the
+                    // event now, before emission, so the row's last
+                    // pose is never swallowed (live-ordering bug
+                    // caught by the suite: the row played one frame
+                    // short).
+                    this._hatActive = false;
+                } else if (world.active && boundary) {
+                    // User activity ends the event early; the visit
+                    // wraps up like any other interruption.
+                    this._hatActive = false;
+                    if (this._state === 'acting')
+                        this._state = 'leaving';
+                } else {
+                    // Run it down at 2x stroll speed, downwind.
+                    const t = Math.min(
+                        Math.max(this._x + this._facing * 400, 0),
+                        this._ground.width);
+                    this._walk(dtMs, t, this._speed * 2);
+                    if (boundary)
+                        this._hatFramesLeft--;
+                }
+            }
+            if (!this._hatActive) {
             switch (this._state) {
             case 'parachuting': {
                 this._airTime += dtMs;
@@ -427,9 +505,53 @@ export class Gnome {
                     this._state = 'leaving';
                     break;
                 }
+                // Mid-stroll splice: a timed overlay interrupting
+                // the walk, at most once per action per entering
+                // walk. Both finish their spell before re-evaluating
+                // so weather flaps cannot flicker the sprite.
+                if (this._overlay !== 0) {
+                    if (boundary) {
+                        this._overlayFramesLeft--;
+                        if (this._overlayFramesLeft <= 0) {
+                            this._overlay = 0;
+                            this._frame = 0;
+                            this._loopFrame = 0;
+                        }
+                    }
+                } else if (boundary) {
+                    const windy =
+                        (world.windStrength ?? 0) >= WINDY_STRENGTH;
+                    const rain = world.rain !== undefined
+                        ? world.rain : !world.snowing;
+                    let splice = -1;
+                    if (windy) {
+                        const kite = ACTIONS.indexOf('kite');
+                        if (this._hasAction(kite) &&
+                            !this._overlayDone.has(kite))
+                            splice = kite;
+                    }
+                    if (rain && windy) {
+                        const io = ACTIONS.indexOf('inside-out');
+                        if (this._hasAction(io) &&
+                            !this._overlayDone.has(io))
+                            splice = io;
+                    }
+                    if (splice >= 0 &&
+                        this._random.next() < SPLICE_CHANCE) {
+                        this._overlayDone.add(splice);
+                        this._overlay = splice;
+                        this._overlayFramesLeft = 4 *
+                            spliceLoops[splice](this._random.next());
+                        this._frame = 0;
+                        this._loopFrame = 0;
+                    }
+                }
                 if (this._walk(dtMs, this._spot, this._speed)) {
                     this._state = 'acting';
                     this._relocateTo = null;
+                    // An overlay does not survive the arrival.
+                    this._overlay = 0;
+                    this._overlayFramesLeft = 0;
                     this._action = pickAction(world.snowing,
                         this._groundHasSnow(), this._random);
                     this._actionSnowing = world.snowing;
@@ -503,6 +625,7 @@ export class Gnome {
             case 'gone':
                 break;
             }
+            }
         }
 
         // Feet: follow the pile surface (smoothed), except while
@@ -534,6 +657,12 @@ export class Gnome {
         } else if (airborne) {
             // The parachute carries every descent, arrival or fall.
             out.action = ACTIONS.indexOf('parachute');
+            out.frame = this._frame;
+        } else if (this._hatActive) {
+            out.action = ACTIONS.indexOf('hat-sequence');
+            out.frame = this._frame;
+        } else if (this._overlay !== 0) {
+            out.action = this._overlay;
             out.frame = this._frame;
         } else {
             // Never emit a null action: a gnome turned around during
