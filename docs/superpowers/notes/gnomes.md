@@ -103,3 +103,13 @@ PERSONALITY_SCALE table in the layer, applied to every action
 including parachute and hang-on). Population is unchanged - max
 three concurrent, one visit per personality - so an idle
 stretch now samples three looks out of six.
+
+## v1.3 (released), user observation Dec 21 2026
+
+- With a maximized window filling the desktop, gnomes still
+  parachute in and land on the maximized window's top edge; in
+  rain they nap under an umbrella there (or unfold it several
+  times). Confirmed INTENDED: an exposed >=120px top is a landable
+  surface (the no-dock window-tops rule) and rain action picks are
+  umbrella/sleep by design. If maximized-window tops should not be
+  landing spots, that is a design change for a future stage.
