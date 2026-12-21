@@ -79,6 +79,25 @@ const SHEET_ROWS = [
     { sheet: '-5', row: 0 },    // hit-face
 ];
 
+// Character-scale factors per sheet family, per personality
+// (index = personality, gnome1..gnome6), measured from the
+// delivered art: median torso width vs each main sheet's walk
+// row, cross-checked against bottom-band width and frame height
+// so POSES (hang-on's spread eagle, the throw stance) do not read
+// as scale. The delivered sheets are NOT one uniform scale
+// (live-round finding: gnomes visibly grew) - Pip's hat row and
+// Brum's inside-out are walk-scale, the other -3 rows and every
+// -5 hit-face row are drawn ~2x, the -4 family ~1.2x. The -2
+// family is walk-scale (1.0). Rendering divides these out so the
+// character body matches his walking size everywhere; props may
+// still extend above him.
+const SHEET_SCALE = {
+    '-2': [1, 1, 1, 1, 1, 1],
+    '-3': [1, 2, 1, 2, 2, 1.8],
+    '-4': [1.2, 1.2, 1.2, 1.2, 1.2, 1.2],
+    '-5': [2.3, 2.1, 2.0, 2.3, 2.1, 2.2],
+};
+
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
 const _MathRandom = {
@@ -295,8 +314,11 @@ export class GnomeLayer {
                     break; // truncated sheet: degrade this action
                 // Downscale at load: full-res textures across six
                 // personalities would cost tens of MB of GPU
-                // memory.
-                const refH = sheet === 'main' ? fr.h : walkRefH;
+                // memory. Aux sheets divide out their drawn
+                // character scale (SHEET_SCALE) so the body
+                // renders at walk size.
+                const refH = sheet === 'main' ? fr.h
+                    : walkRefH * SHEET_SCALE[sheet][p];
                 frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
                     Math.min(1, feetH / refH)));
             }
