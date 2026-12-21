@@ -994,8 +994,16 @@ export function makePeakTracker() {
 }
 
 export class GnomeDirector {
-    constructor({ random }) {
+    constructor({ random, firstArrivalMs = FIRST_ARRIVAL_MS,
+        arrivalStepMs = ARRIVAL_STEP_MS,
+        maxConcurrent = MAX_CONCURRENT }) {
         this._random = random;
+        // Public on purpose: the glue refreshes them live from
+        // settings so a mid-visit change applies without a
+        // rebuild; the constants are the defaults.
+        this.firstArrivalMs = firstArrivalMs;
+        this.arrivalStepMs = arrivalStepMs;
+        this.maxConcurrent = maxConcurrent;
         this._lastArrivalIdle = null; // idleMs at the last arrival
         this._out = { arrivals: [], departures: [] };
     }
@@ -1015,10 +1023,10 @@ export class GnomeDirector {
 
         if (world.masterEnabled && world.creaturesEnabled && !world.active) {
             const need = this._lastArrivalIdle === null
-                ? FIRST_ARRIVAL_MS
-                : this._lastArrivalIdle + ARRIVAL_STEP_MS;
+                ? this.firstArrivalMs
+                : this._lastArrivalIdle + this.arrivalStepMs;
             if (world.idleMs >= need &&
-                world.population.length < MAX_CONCURRENT) {
+                world.population.length < this.maxConcurrent) {
                 const present = new Set(
                     world.population.map(g => g.personality));
                 const free = PERSONALITIES.filter(p => !present.has(p));

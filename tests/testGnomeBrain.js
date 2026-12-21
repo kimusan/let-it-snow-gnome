@@ -696,6 +696,53 @@ test('the cast spans six personalities', () => {
     equal(r.arrivals[0], 5); // the girl is a legal arrival
 });
 
+test('custom cadence options are honored', () => {
+    const d = new GnomeDirector({ random: seqRandom(0, 1, 2),
+        firstArrivalMs: 5000, arrivalStepMs: 10000 });
+    let r = d.update(1000, { idleMs: 4999, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 0);
+    r = d.update(1000, { idleMs: 5000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 1); // first at the custom 5s threshold
+    r = d.update(1000, { idleMs: 14999, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    equal(r.arrivals.length, 0); // only 10s - 1 since the arrival
+    r = d.update(1000, { idleMs: 15000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    equal(r.arrivals.length, 1); // exactly the custom 10s step
+});
+
+test('max-concurrent 1 means no company', () => {
+    const d = new GnomeDirector({ random: seqRandom(0, 1),
+        maxConcurrent: 1 });
+    let r = d.update(1000, { idleMs: 30000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [] });
+    equal(r.arrivals.length, 1);
+    // 30s past the first arrival and a gnome still present: the
+    // custom cap of 1 holds.
+    r = d.update(1000, { idleMs: 60000, active: false,
+        masterEnabled: true, creaturesEnabled: true, population: [{}] });
+    equal(r.arrivals.length, 0);
+});
+
+test('max-concurrent 5 allows a crowd', () => {
+    const d = new GnomeDirector({ random: seqRandom(0.9, 0.1, 0.5, 0.3,
+        0.7, 0.2), maxConcurrent: 5 });
+    // Five arrivals, 20s apart, population growing each time.
+    for (let i = 1; i <= 5; i++) {
+        const r = d.update(16, { idleMs: 30000 + (i - 1) * 20000,
+            active: false, masterEnabled: true, creaturesEnabled: true,
+            population: new Array(i - 1).fill({}) });
+        equal(r.arrivals.length, 1, `arrival ${i}`);
+    }
+    // The sixth is blocked at population 5.
+    const r = d.update(16, { idleMs: 130000, active: false,
+        masterEnabled: true, creaturesEnabled: true,
+        population: new Array(5).fill({}) });
+    equal(r.arrivals.length, 0);
+});
+
 test('relocating diggers stroll instead of gliding in the shovel pose', () => {
     let dugOnce = false;
     const ground = {
