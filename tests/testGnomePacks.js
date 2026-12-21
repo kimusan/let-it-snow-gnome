@@ -64,3 +64,20 @@ test('every packed gnome file is structurally valid', () => {
             ok(frames[f].h > 10, `gnome${n} walk frame ${f} has content`);
     }
 });
+
+test('hang-on frames are packed at walk scale', () => {
+    // The hang-on row of sheet -2 is drawn oversized (measured
+    // 1.15x for gnome1); the packer must divide it out. Pinned to
+    // the delivered Dec 2026 art - re-measure on re-delivery.
+    const pk = readPack(1);
+    if (!pk)
+        return;
+    const row = pk.rows.indexOf(5);
+    ok(row >= 0, 'gnome1 has the hang-on row');
+    const expect = [[204, 259], [273, 245], [296, 225], [339, 214]];
+    for (let f = 0; f < 4; f++) {
+        const fr = pk.frames[row * 4 + f];
+        equal(fr.w, expect[f][0], `hang-on frame ${f} width`);
+        equal(fr.h, expect[f][1], `hang-on frame ${f} height`);
+    }
+});

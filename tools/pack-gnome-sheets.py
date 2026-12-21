@@ -38,6 +38,14 @@ SHEET_SCALE = {
     "-5": [2.3, 2.1, 2.0, 2.3, 2.1, 2.2],
 }
 
+# Per-row drawn-scale overrides: (suffix, source row) -> factor
+# per personality (gnome1..gnome6). Rows absent here use the
+# sheet-wide SHEET_SCALE. Measured Dec 21 2026: the -2 hang-on
+# row is drawn oversized while its parachute row is true scale.
+ROW_SCALE = {
+    ("-2", 1): [1.15, 1.26, 1.29, 1.24, 1.39, 1.35],
+}
+
 # Packed row index = ACTIONS index. (suffix, src row) per action;
 # None rows come from a sheet the personality may not have.
 ROW_SOURCES = [
@@ -125,7 +133,9 @@ def main():
                 crop = img.crop((fr["x"], fr["y"],
                                  fr["x"] + fr["w"], fr["y"] + fr["h"]))
                 if suffix:
-                    s = 1.0 / SHEET_SCALE[suffix][p - 1]
+                    factors = ROW_SCALE.get((suffix, src_row))
+                    s = 1.0 / ((factors if factors
+                                else SHEET_SCALE[suffix])[p - 1])
                     if abs(s - 1.0) > 1e-6:
                         crop = crop.resize(
                             (max(1, round(crop.width * s)),
