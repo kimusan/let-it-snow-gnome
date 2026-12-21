@@ -478,13 +478,11 @@ test('violent sustained shake dislodges the gnome', () => {
         speedPxPerSec: 60 });
     g.step(125, { active: false, snowing: false,
         masterEnabled: true, creaturesEnabled: true });
-    // 1300 px/s for 250ms: two full ticks plus change.
-    g.step(125, { active: false, snowing: false,
-        masterEnabled: true, creaturesEnabled: true,
-        surfaceVelocity: 1300 });
-    g.step(125, { active: false, snowing: false,
-        masterEnabled: true, creaturesEnabled: true,
-        surfaceVelocity: 1300 });
+    // 1900 px/s for 500ms: four full ticks of sustained violence.
+    for (let i = 0; i < 4; i++)
+        g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true,
+            surfaceVelocity: 1900 });
     ok(g._state === 'falling', `dislodged (state=${g._state})`);
     // The glue resolves the surface below and re-anchors; the
     // user is active (a violent shake), so he leaves.
@@ -493,6 +491,48 @@ test('violent sustained shake dislodges the gnome', () => {
         masterEnabled: true, creaturesEnabled: true });
     ok(s.landed);
     ok(g._state === 'leaving', `leaves after dislodge (state=${g._state})`);
+});
+
+test('a single fast flick never dislodges', () => {
+    // Peak-held speeds make one flick register at full peak for
+    // the ~2 gnome ticks it takes the 8fps loop to consume it;
+    // only a sustained violent shake tears him off. Two ticks of
+    // 2000 px/s met the OLD 250ms bar - the new one must hold.
+    const winGround = { kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0 };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 2000 }); // the flick's peak, held
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true,
+        surfaceVelocity: 2000 }); // across two gnome ticks
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true }); // calm again
+    ok(g._state !== 'falling', `still on the window (state=${g._state})`);
+});
+
+test('a brisk drag is not violence', () => {
+    // 1600 px/s sustained for 500ms is a hard drag, not a shake;
+    // only 1800+ sustained tears him off.
+    const winGround = { kind: 'window', width: 1000,
+        heightAt: () => 0, dig: () => 0, addSnow: () => {},
+        totalSnow: () => 0 };
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
+        startX: 500, facing: 1, ground: winGround, landingY: 100,
+        speedPxPerSec: 60 });
+    g.step(125, { active: false, snowing: false,
+        masterEnabled: true, creaturesEnabled: true });
+    for (let i = 0; i < 4; i++)
+        g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true,
+            surfaceVelocity: 1600 });
+    ok(g._state !== 'falling', `still hanging on (state=${g._state})`);
 });
 
 test('detached from a vanishing surface falls without crashing', () => {
@@ -669,18 +709,16 @@ test('every fall entry records the fall start line', () => {
         masterEnabled: true, creaturesEnabled: true });
     g.detached();
     equal(g.fallFromY, 100);
-    // Dislodge: same feet position.
+    // Dislodge: same feet position (1900 px/s held 500ms).
     const g2 = new Gnome({ personality: 0, random: seqRandom(0.5, 0),
         startX: 500, facing: 1, ground: winGround, landingY: 100,
         speedPxPerSec: 60 });
     g2.step(125, { active: false, snowing: false,
         masterEnabled: true, creaturesEnabled: true });
-    g2.step(125, { active: false, snowing: false,
-        masterEnabled: true, creaturesEnabled: true,
-        surfaceVelocity: 1300 });
-    g2.step(125, { active: false, snowing: false,
-        masterEnabled: true, creaturesEnabled: true,
-        surfaceVelocity: 1300 });
+    for (let i = 0; i < 4; i++)
+        g2.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true,
+            surfaceVelocity: 1900 });
     equal(g2._state, 'falling');
     equal(g2.fallFromY, 100);
     // Step-off: feet at the edge he walked off.

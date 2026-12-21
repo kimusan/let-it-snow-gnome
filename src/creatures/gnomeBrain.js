@@ -49,10 +49,13 @@ const SWAY_AMPLITUDE_PX = 18;
 const SWAY_RATE = 1.6;
 // Hang-on: pose shows from this window speed, releases below
 // this (hysteresis); dislodge above this speed held this long.
+// With peak-hold across the 8fps gnome ticks, 500ms is ~4
+// consecutive violent ticks - a deliberate shake, not a drag;
+// the pose itself still shows on brisk movement.
 const HANGON_V = 400;
 const HANGON_RELEASE_V = 300;
-const DISLODGE_V = 1200;
-const DISLODGE_MS = 250;
+const DISLODGE_V = 1800;
+const DISLODGE_MS = 500;
 // v1.4: walk variants key on the weather bundle. A "windy day"
 // starts at this strength; rain outranks windy, sunny comes last.
 const WINDY_STRENGTH = 0.4;
