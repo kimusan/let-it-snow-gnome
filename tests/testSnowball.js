@@ -75,3 +75,30 @@ test('hitHead does the head-radius geometry', () => {
     ok(hitHead({ x: 117, y: 67 }, 100, 50)); // dist ~24
     ok(!hitHead({ x: 119, y: 69 }, 100, 50)); // dist ~28
 });
+
+test('hitHead catches a crossing between samples', () => {
+    // The gnome tick samples the flight at 8fps: up to ~80px of
+    // travel per sample. The head sat dead on the flight path but
+    // between the sampled positions - the segment travelled this
+    // tick must count (review: point-only checks let a perfect
+    // aim slip through).
+    const ball = { x: 200, y: 50, px: 137, py: 50 };
+    ok(hitHead(ball, 169, 50), 'crossed the head mid-tick');
+    ok(hitHead(ball, 200, 30), 'the current position still counts');
+    ok(!hitHead(ball, 165, 20), '30px off the path: a miss');
+});
+
+test('BallSim tracks the pre-step position for path hits', () => {
+    const sim = new BallSim({ max: 1 });
+    const ball = sim.launch(0, 0, 400, 0, 6, 'A');
+    equal(ball.px, 0);
+    equal(ball.py, 0);
+    sim.step(125);
+    equal(ball.x, 50); // 400 px/s * 0.125 s
+    equal(ball.px, 0, 'px/py hold the pre-step position');
+    equal(ball.py, 0);
+    sim.retire(ball);
+    const b2 = sim.launch(10, 5, 0, 0, 6, 'B');
+    equal(b2.px, 10, 'a fresh launch resets the path origin');
+    equal(b2.py, 5);
+});

@@ -207,7 +207,8 @@ export class WeatherController {
      * shoulder). Force-spawned like other event flakes so it never
      * vanishes with a full budget; it lands as real snow.
      */
-    spawnEventFlake(x, y, vx, vy, mass = 0) {        if (this.failed)
+    spawnEventFlake(x, y, vx, vy, mass = 0) {
+        if (this.failed)
             return;
         this._particles.spawn(ParticleType.SNOW, x, y, vx, vy,
             { force: true, mass });

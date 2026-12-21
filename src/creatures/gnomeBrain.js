@@ -87,6 +87,8 @@ const JOY_VY = [-350, -250];
 // then a retaliation roll (high but not certain - sometimes he
 // just takes it, which is funnier).
 const RETALIATE_P = 0.75;
+// Visit cap: two own throws plus at most one retaliator grant.
+const THROW_CAP = 3;
 
 import { solveThrow } from './snowball.js';
 
@@ -101,7 +103,9 @@ const STROLL_ACTIONS = new Set(['walk', 'sunglasses-walk',
 
 function pickAction(world, groundHasSnow, random, canThrow,
     strollAction) {
-    // Snow on the ground: real work - a throw or the shovel.
+    // Snow on the ground: real work - a throw (needs the row AND
+    // a ball left in the budget; a spent gnome must not mime a
+    // windup that releases nothing) or the shovel.
     if (world.snowing && groundHasSnow) {
         if (canThrow && random.next() < THROW_PICK_P)
             return ACTIONS.indexOf('snowball-throw');
@@ -212,8 +216,10 @@ export class Gnome {
         this._hatFramesLeft = 0;
         this._windBase = 0;
         // Throw budget: 2 balls per visit (retaliation can grant a
-        // third; see hitBy, task 6).
+        // third; see hitBy, task 6). _throwsUsed counts every real
+        // release so the grant can respect the visit cap.
         this._throwsLeft = 2;
+        this._throwsUsed = 0;
         this._releasedThisLoop = false;
         // Hit reaction state (snowball to the face).
         this._hitActive = false;
@@ -346,11 +352,16 @@ export class Gnome {
             return; // nothing to make a ball from
         if (this._random.next() >= RETALIATE_P)
             return; // he just takes it
-        if (this._throwsLeft <= 0)
+        if (this._throwsLeft <= 0) {
+            if (this._throwsUsed >= THROW_CAP)
+                return; // three balls is plenty for one visit
             this._throwsLeft = 1; // the retaliator grant
-        if (this._throwsLeft <= 0)
-            return;
+        }
         this._action = ACTIONS.indexOf('snowball-throw');
+        // The throw row must own the sprite: cancel a pending dig
+        // relocation, or the ball would fire from a strolling
+        // gnome (review M7).
+        this._relocateTo = null;
         this._loopsLeft = 1;
         // The frame advance already ran this tick; loopFrame 0
         // would trip the boundary check below in the SAME tick and
@@ -397,11 +408,12 @@ export class Gnome {
      * position of the nearest in-range target, or joy-tosses. */
     _releaseThrow(out, world) {
         this._releasedThisLoop = true;
-        this._throwsLeft--;
         const moved = this._ground.dig(this._x - DIG_HALF_W,
             this._x + DIG_HALF_W, BALL_MASS);
         if (moved <= 0)
-            return; // dry ground under him: no ball, honest to it
+            return; // dry ground under him: no ball, no spend
+        this._throwsLeft--;
+        this._throwsUsed++;
         out.throwMass = moved;
         // Nearest target within range; on a whim, lob anyway.
         let aimX = null;
@@ -762,7 +774,8 @@ export class Gnome {
                     this._action = pickAction(world,
                         this._groundHasSnow(), this._random,
                         this._hasAction(
-                            ACTIONS.indexOf('snowball-throw')),
+                            ACTIONS.indexOf('snowball-throw')) &&
+                            this._throwsLeft > 0,
                         this._walkAction(world));
                     this._actionSnowing = world.snowing;
                     this._loopsLeft = pickLoops(this._action, this._random);
@@ -824,7 +837,8 @@ export class Gnome {
                         const next = pickAction(world,
                             this._groundHasSnow(), this._random,
                             this._hasAction(
-                                ACTIONS.indexOf('snowball-throw')),
+                                ACTIONS.indexOf('snowball-throw')) &&
+                                this._throwsLeft > 0,
                             this._walkAction(world));
                         const isStroll = STROLL_ACTIONS.has(next);
                         if (isStroll && wasStroll) {

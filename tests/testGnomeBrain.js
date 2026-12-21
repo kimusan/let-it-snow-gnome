@@ -1354,3 +1354,125 @@ test('an active user suppresses retaliation', () => {
     }
     ok(!sawThrow, 'no new throw while the user is active');
 });
+
+// v1.4 review fixes: the visit cap, budget honesty, and the
+// sprite/event sync of a retaliating relocator.
+test('a spent cap refuses a second retaliator grant', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    // Both own throws spent plus the granted retaliator: three
+    // balls is the whole visit.
+    g._throwsLeft = 0;
+    g._throwsUsed = 3;
+    g.hitBy(300);
+    for (let i = 0; i < 20; i++)
+        g.step(125, SNOWY);
+    equal(g._throwsLeft, 0, 'no fourth ball');
+    ok(g._action !== ACTIONS.indexOf('snowball-throw'),
+        `no throw past the cap (${g._action})`);
+    // Below the cap the grant still lands.
+    const g2 = new Gnome({ personality: 2,
+        random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground: digGround(1000, 6),
+        landingY: 100, speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g2._state !== 'acting'; i++)
+        g2.step(16, SNOWY);
+    g2._throwsLeft = 0;
+    g2._throwsUsed = 2;
+    g2.hitBy(300);
+    let threw = false;
+    for (let i = 0; i < 20; i++) {
+        const s = g2.step(125, SNOWY);
+        if (s.action === ACTIONS.indexOf('snowball-throw'))
+            threw = true;
+    }
+    ok(threw, 'the grant still lands below the cap');
+});
+
+test('a spent throw budget never mimes another throw', () => {
+    const ground = digGround(1000, 6);
+    // random 0.1 would pick the throw at every arrival - with the
+    // budget spent the pick must fall through to the shovel
+    // instead of playing a windup that releases nothing.
+    const g = new Gnome({ personality: 0, random: always(0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    g._throwsLeft = 0;
+    for (let i = 0; i < 2000 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+});
+
+test('a dry release spends no budget', () => {
+    const ground = digGround(1000, 0);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('snowball-throw'));
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++)
+        g.step(125, SNOWY);
+    equal(g._throwsLeft, 2, 'no ball, no spend');
+    equal(g._throwsUsed, 0);
+});
+
+test('retaliation cancels a pending relocation', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 2, random: seqRandom(0.5, 0.9, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    equal(g._action, ACTIONS.indexOf('shovel'));
+    // Mid-relocation when the ball lands: the counterthrow must
+    // own the sprite, not fire from a strolling gnome.
+    g._relocateTo = 400;
+    g._throwsLeft = 0;
+    g.hitBy(300);
+    let throwRowWhileRelocating = false;
+    let sawThrow = false;
+    for (let i = 0; i < 20; i++) {
+        const s = g.step(125, SNOWY);
+        if (s.action === ACTIONS.indexOf('snowball-throw')) {
+            sawThrow = true;
+            if (g._relocateTo !== null)
+                throwRowWhileRelocating = true;
+        }
+    }
+    ok(sawThrow, 'the retaliation threw');
+    ok(!throwRowWhileRelocating,
+        'the throw row and the throw event agreed');
+    equal(g._relocateTo, null);
+});
+
+test('aimed throws solve the arc to the aim point', () => {
+    const ground = digGround(1000, 6);
+    const g = new Gnome({ personality: 0, random: seqRandom(0.5, 0.1),
+        startX: 500, facing: 1, ground, landingY: 100,
+        speedPxPerSec: 60 });
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY);
+    // The glue supplies the victim's head as the aim point; the
+    // solved arc must pass exactly through it.
+    const targets = [{ x: 300, y: -80, destX: 300 }];
+    let vx = 0, vy = 0, y = 0;
+    for (let i = 0; i < 8 * 16 && g._state === 'acting'; i++) {
+        const s = g.step(125, { ...SNOWY, targets });
+        if (s.throwMass > 0) {
+            vx = s.throwVx;
+            vy = s.throwVy;
+            y = s.y;
+        }
+    }
+    const T = 0.6; // clamp(|300-500|/500, 0.6, 1.0)
+    const fromY = y - 40; // the hand, 40px above the feet
+    const yT = fromY + vy * T + 900 * T * T / 2;
+    ok(Math.abs(yT - -80) < 1e-9, `arc solved to y=${yT}`);
+    equal(vx, (300 - 500) / T);
+});

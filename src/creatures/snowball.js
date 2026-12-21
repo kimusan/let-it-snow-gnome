@@ -32,7 +32,7 @@ export class BallSim {
         this._pool = [];
         for (let i = 0; i < max; i++)
             this._pool.push({ active: false, slot: i, x: 0, y: 0,
-                vx: 0, vy: 0, mass: 0, thrownBy: null });
+                px: 0, py: 0, vx: 0, vy: 0, mass: 0, thrownBy: null });
         // Reused active list: launch/retire keep it in sync; no
         // per-step allocation.
         this.balls = [];
@@ -44,6 +44,8 @@ export class BallSim {
                 b.active = true;
                 b.x = x;
                 b.y = y;
+                b.px = x; // path origin for the segment hit test
+                b.py = y;
                 b.vx = vx;
                 b.vy = vy;
                 b.mass = mass;
@@ -70,6 +72,8 @@ export class BallSim {
         const dt = dtMs / 1000;
         const half = GRAVITY * dt * dt / 2;
         for (const b of this.balls) {
+            b.px = b.x; // pre-step position: the hit test covers
+            b.py = b.y; // the whole segment travelled this tick
             b.x += b.vx * dt;
             b.y += b.vy * dt + half;
             b.vy += GRAVITY * dt;
@@ -77,9 +81,28 @@ export class BallSim {
     }
 }
 
-/** Circle-vs-point within r: is the ball at the head? */
+/**
+ * Circle-vs-flight-path: is the ball at - or did its path this
+ * tick cross - the head? The gnome tick samples flights at 8fps,
+ * up to ~80px of travel per sample, so a point-only test lets a
+ * perfect aim slip between samples; the check therefore covers
+ * the segment (px,py) -> (x,y). Balls without px/py (plain
+ * points, tests) fall back to the point test.
+ */
 export function hitHead(ball, headX, headY, r = 25) {
-    const dx = ball.x - headX;
-    const dy = ball.y - headY;
-    return dx * dx + dy * dy <= r * r;
+    const ax = ball.px ?? ball.x;
+    const ay = ball.py ?? ball.y;
+    const bx = ball.x - ax;
+    const by = ball.y - ay;
+    const len2 = bx * bx + by * by;
+    if (len2 === 0) {
+        const dx = ball.x - headX;
+        const dy = ball.y - headY;
+        return dx * dx + dy * dy <= r * r;
+    }
+    const t = Math.max(0, Math.min(1,
+        ((headX - ax) * bx + (headY - ay) * by) / len2));
+    const cx = ax + t * bx - headX;
+    const cy = ay + t * by - headY;
+    return cx * cx + cy * cy <= r * r;
 }

@@ -95,20 +95,19 @@ feet, or a gnome strolling off a window edge on his way out, gets
 the same parachute ride down.
 
 The weather sets their mood. Rain puts umbrellas up for the
-stroll; a sunny day brings out the sunglasses, a parasol to nap in
-the shade, and a garden parasol unfold; wind makes Moss lean into
-his walk, sends Nils' kite up mid-stroll, and turns Brum's and
-Tova's umbrellas inside out when rain and wind combine. A real
-gust — a sharp spike over the steady wind — can take Pip's or
-Freja's hat clean off, and the chase runs at double stroll speed
-until it is caught. On a dry day there is simply nothing to
-shovel: they stroll, nap, and fly kites instead. Without a dock,
-gnomes only parachute onto window tops. They hide with the
-overview and disappear at once when the master switch or the
-Creatures "Gnomes" toggle in preferences is off. They are pure
-decoration: click-through, capped at three, and drawn on a slow
-timer of their own that stays off the weather simulation's hot
-path.
+stroll; a sunny day brings out the sunglasses and a parasol to
+nap in the shade; wind makes Moss lean into his walk, sends
+Nils' kite up mid-stroll, and turns Brum's and Tova's umbrellas
+inside out when rain and wind combine. A real gust — a sharp
+spike over the steady wind — can take Pip's or Freja's hat clean
+off, and the chase runs at double stroll speed until it is
+caught. On a dry day there is simply nothing to shovel: they
+stroll, nap, and fly kites instead. Without a dock, gnomes only
+parachute onto window tops. They hide with the overview and
+disappear at once when the master switch or the Creatures
+"Gnomes" toggle in preferences is off. They are pure decoration:
+click-through, capped at three, and drawn on a slow timer of
+their own that stays off the weather simulation's hot path.
 
 When at least two gnomes are around and there is snow to be had,
 they may start a snowball fight: a thrower leads his aim at where
@@ -116,9 +115,10 @@ a fellow gnome is heading, and a hit turns the victim to face the
 thrower before he throws back — usually. Exchanges stay civilized
 (a few balls per visit), sometimes a ball is just lobbed off into
 the open for the joy of it, and every ball is honest snow: dug
-from a real pile, and landed back as real flakes on whatever it
-hits — a window, the panel, or a gnome's own pile. Nothing starts
-while you are working; the fights are idle-only.
+from a real pile, and settled back where it ends up — splatted as
+real flakes on a surface or the panel, or added to a fellow
+gnome's pile when it finds its mark. Nothing starts while you
+are working; the fights are idle-only.
 
 The weather moods follow the live weather: manual mode offers
 only snow or rain, so the sunglasses, the parasol naps, and the

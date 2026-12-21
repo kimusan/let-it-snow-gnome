@@ -192,6 +192,10 @@ export class GnomeLayer {
                 for (const g of this._gnomes)
                     g.actor.destroy();
                 this._gnomes.length = 0;
+                // The timer is gone, so flights would freeze
+                // mid-air forever: tear the balls down too (review
+                // I4 - the fourth teardown path).
+                this._teardownBalls();
                 this._timer = 0;
             },
         });
@@ -287,6 +291,8 @@ export class GnomeLayer {
             const frames = [];
             for (let f = 0; f < 4; f++) {
                 const fr = src.cfg.frames[row * 4 + f];
+                if (!fr)
+                    break; // truncated sheet: degrade this action
                 // Downscale at load: full-res textures across six
                 // personalities would cost tens of MB of GPU
                 // memory.
@@ -294,8 +300,16 @@ export class GnomeLayer {
                 frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
                     Math.min(1, feetH / refH)));
             }
-            perAction.push(frames);
-            avail.push(a);
+            if (frames.length === 4) {
+                perAction.push(frames);
+                avail.push(a);
+            } else {
+                // A structurally valid JSON with too few frames
+                // must not take the whole personality down with a
+                // throw mid-loop (review M9): the action degrades
+                // like a missing sheet.
+                perAction.push(null);
+            }
         }
         // Side table for _spawnArrival: which actions this
         // personality actually has textures for. The brain
@@ -521,10 +535,13 @@ export class GnomeLayer {
         return null;
     }
 
-    /** Bare full-width panel ground at the dock's top edge. */
+    /** Bare full-width panel ground at the dock's top edge. It can
+     * neither give snow nor take it: hits on a panel-line gnome
+     * splat as flakes instead of depositing. */
     _panelGround(monW) {
         return {
             kind: 'panel',
+            bare: true,
             width: monW,
             heightAt: () => 0,
             dig: () => 0,
@@ -810,9 +827,12 @@ export class GnomeLayer {
             const t = this._targetPool[n++];
             // The brain speaks thrower-surface-local x and
             // monitor-local y; destX leads a walker to where he is
-            // heading.
+            // heading. The aim point is the head (0.7 of the sprite
+            // up from the feet), mirroring the hit test exactly -
+            // an arc solved to the feet crosses head height well
+            // short of the victim and never connects (review C1).
             t.x = g.originX + g.state.x - thrower.originX;
-            t.y = g.state.y;
+            t.y = g.state.y - BALL_HEAD_H * g.actorH;
             t.destX = g.originX + b.destinationX() - thrower.originX;
             targets.push(t);
         }
@@ -846,10 +866,12 @@ export class GnomeLayer {
         if (!sim || sim.balls.length === 0)
             return;
         sim.step(dtMs);
-        // Retiring mutates the active list; iterate a snapshot of
-        // it (flights are rare, this is not the hot path).
-        const flying = sim.balls.slice();
-        for (const ball of flying) {
+        // Retiring splices the active list; a backward index walk
+        // keeps unvisited indices valid without copying (review
+        // M11: no per-tick allocation, even on the rare path).
+        const balls = sim.balls;
+        for (let i = balls.length - 1; i >= 0; i--) {
+            const ball = balls[i];
             const victim = this._ballHitVictim(ball, monX, monY);
             if (victim) {
                 this._retireBall(ball);
@@ -860,7 +882,17 @@ export class GnomeLayer {
                 // The reaction is the brain's call (hat events and
                 // mid-hit victims no-op it; the splat still lands).
                 victim.brain.hitBy(throwerX - monX - victim.originX);
-                victim.ground.addSnow(victim.state.x, ball.mass);
+                const headY = monY + victim.state.y -
+                    BALL_HEAD_H * victim.actorH;
+                if (victim.ground.bare) {
+                    // The bare panel line cannot hold a pile: the
+                    // splat shows on the victim and the flakes
+                    // carry the mass to whatever is below, instead
+                    // of silently annihilating it (review M8).
+                    this._splatBall(ball, headY);
+                } else {
+                    victim.ground.addSnow(victim.state.x, ball.mass);
+                }
                 continue;
             }
             const top = this._ballLandingTop(ball, alive, snapshot,
@@ -873,8 +905,11 @@ export class GnomeLayer {
         for (const ball of sim.balls) {
             const a = this._ballActor(ball.slot);
             if (a) {
-                a.set_translation(Math.round(ball.x - BALL_R),
-                    Math.round(ball.y - BALL_R), 0);
+                // Ball coordinates are monitor-global; the actor
+                // lives in the monitor-local space of its
+                // monitorActor, like the gnome actors (review I2).
+                a.set_translation(Math.round(ball.x - monX - BALL_R),
+                    Math.round(ball.y - monY - BALL_R), 0);
                 a.show();
             }
         }
