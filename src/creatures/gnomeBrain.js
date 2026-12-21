@@ -383,7 +383,10 @@ export class Gnome {
 
     /** After a hit: usually throw one back, if there is snow to
      * make one and no user activity. A spent budget gets a single
-     * retaliator ball (an exchange caps at three per visit). */
+     * retaliator ball (an exchange caps at three per visit).
+     * Mid-duel the counterpunch draws from the episode budget
+     * instead - no whim grant, no roll: a duel victim always
+     * answers while balls remain under the cap. */
     _retaliateIfWilling(world) {
         if (world.active)
             return;
@@ -393,19 +396,28 @@ export class Gnome {
             return;
         if (!this._groundHasSnow())
             return; // nothing to make a ball from
-        if (this._random.next() >= RETALIATE_P)
-            return; // he just takes it
-        if (this._throwsLeft <= 0) {
-            if (this._throwsUsed >= THROW_CAP)
-                return; // three balls is plenty for one visit
-            this._throwsLeft = 1; // the retaliator grant
+        if (this._duelPhase === 'exchange') {
+            if (this._duelThrowsLeft <= 0 ||
+                this._duelThrowsUsed >= DUEL_CAP)
+                return;
+        } else {
+            if (this._random.next() >= RETALIATE_P)
+                return; // he just takes it
+            if (this._throwsLeft <= 0) {
+                if (this._throwsUsed >= THROW_CAP)
+                    return; // three balls is plenty for one visit
+                this._throwsLeft = 1; // the retaliator grant
+            }
         }
         this._action = ACTIONS.indexOf('snowball-throw');
         // The throw row must own the sprite: cancel a pending dig
         // relocation, or the ball would fire from a strolling
         // gnome (review M7).
         this._relocateTo = null;
-        this._loopsLeft = 1;
+        // The exchange phase owns the countdown; a mid-duel
+        // counterpunch must not corrupt the resumed budget.
+        if (this._duelPhase !== 'exchange')
+            this._loopsLeft = 1;
         // The frame advance already ran this tick; loopFrame 0
         // would trip the boundary check below in the SAME tick and
         // end the stint before the release frame is ever reached.
@@ -441,6 +453,10 @@ export class Gnome {
             this._duelMs = 0;
             this._peerNullMs = 0;
             this._throwCooldownMs = 500 + this._random.next() * 1000;
+            // Turn to look at him right away; the maintenance
+            // keeps the facing fresh every tick after.
+            this._facing = Math.sign(peer.x - this._x) ||
+                this._facing;
             if (Math.abs(peer.x - this._x) <= THROW_RANGE_PX)
                 this._enterExchange();
             else
@@ -474,10 +490,24 @@ export class Gnome {
                     this._startDisperse();
             }
             break;
-        case 'exchange':
+        case 'exchange': {
+            // The cooldown between own releases; the hit row
+            // pauses it (the whole machine is gated on _hitActive).
+            if (this._throwCooldownMs > 0)
+                this._throwCooldownMs -= dtMs;
+            // The suspended boundary block no longer clears the
+            // release flag, so the exchange does it itself, off
+            // the release frame.
+            if (this._frame !== RELEASE_FRAME)
+                this._releasedThisLoop = false;
             if (peer) {
                 this._peerNullMs = 0;
                 this._lastPeerX = peer.x;
+                // Square up: face him every tick (the hit row
+                // owns the sprite while it runs; this is gated
+                // out then anyway).
+                this._facing = Math.sign(peer.x - this._x) ||
+                    this._facing;
                 this._duelMs += dtMs;
                 if (this._duelThrowsLeft <= 0 ||
                     this._duelMs >= DUEL_MAX_MS) {
@@ -496,6 +526,7 @@ export class Gnome {
                     this._startDisperse();
             }
             break;
+        }
         case 'disperse':
             // Walk away from the peer's last position; on arrival
             // the re-seek cooldown starts and normal picks resume.
@@ -589,8 +620,15 @@ export class Gnome {
             this._x + DIG_HALF_W, BALL_MASS);
         if (moved <= 0)
             return; // dry ground under him: no ball, no spend
-        this._throwsLeft--;
-        this._throwsUsed++;
+        if (this._duelPhase === 'exchange') {
+            this._duelThrowsLeft--;
+            this._duelThrowsUsed++;
+            this._throwCooldownMs = 1500 +
+                this._random.next() * 1000;
+        } else {
+            this._throwsLeft--;
+            this._throwsUsed++;
+        }
         out.throwMass = moved;
         // Nearest target within range; on a whim, lob anyway.
         let aimX = null;
@@ -993,13 +1031,19 @@ export class Gnome {
                     if (this._relocateTo !== null)
                         break;
                 }
-                if (this._action === ACTIONS.indexOf('snowball-throw') &&
-                    this._duelPhase !== 'exchange') {
+                if (this._action === ACTIONS.indexOf('snowball-throw')) {
                     // Hand-release: once per loop, on the boundary
-                    // that lands on the release frame, budget left.
+                    // that lands on the release frame. A whim
+                    // spends visit budget; an exchange also waits
+                    // out the throw cooldown and spends the duel
+                    // budget instead.
+                    const whimOk = this._duelPhase !== 'exchange' &&
+                        this._throwsLeft > 0;
+                    const duelOk = this._duelPhase === 'exchange' &&
+                        this._throwCooldownMs <= 0 &&
+                        this._duelThrowsLeft > 0;
                     if (boundary && this._frame === RELEASE_FRAME &&
-                        !this._releasedThisLoop &&
-                        this._throwsLeft > 0)
+                        !this._releasedThisLoop && (whimOk || duelOk))
                         this._releaseThrow(out, world);
                 }
                 if (this._duelPhase === 0 &&

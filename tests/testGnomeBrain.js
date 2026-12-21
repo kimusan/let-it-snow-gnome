@@ -1757,3 +1757,139 @@ test('the visit countdown is suspended during a duel', () => {
         g.step(125, duelWorld());
     ok(g._loopsLeft < 4, `countdown resumed (${g._loopsLeft})`);
 });
+
+test('the exchange faces the peer and throws on cadence', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    // Peer to the LEFT, 200px: in range at once.
+    g.step(125, duelWorld(peerAt(300)));
+    equal(g._duelPhase, 'exchange');
+    equal(g._facing, -1, 'faces the peer');
+    equal(g._action, ACTIONS.indexOf('snowball-throw'), 'throw row');
+    // Entry cooldown 1000ms (random 0.5): no release before it.
+    let firstAt = -1;
+    for (let i = 0; i < 40 && firstAt < 0; i++) {
+        const s = g.step(125, duelWorld(peerAt(300)));
+        if (s.throwMass > 0)
+            firstAt = (i + 1) * 125;
+    }
+    ok(firstAt >= 1000, `first release after the cooldown (${firstAt}ms)`);
+    ok(firstAt > 0, 'a release happened at all');
+    equal(g._duelThrowsLeft, 3, 'duel budget spent');
+    equal(g._duelThrowsUsed, 1, 'cap counter counts');
+    equal(g._throwsLeft, 2, 'whim budget untouched by duels');
+});
+
+test('the second release waits out the throw cooldown', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(300)));
+    let firstAt = -1, secondAt = -1;
+    for (let i = 0; i < 80; i++) {
+        const s = g.step(125, duelWorld(peerAt(300)));
+        if (s.throwMass > 0) {
+            if (firstAt < 0)
+                firstAt = (i + 1) * 125;
+            else if (secondAt < 0) {
+                secondAt = (i + 1) * 125;
+                break;
+            }
+        }
+    }
+    ok(secondAt > 0, 'a second release happened');
+    const gap = secondAt - firstAt;
+    ok(gap >= 2000, `no rapid-fire second ball (${gap}ms)`);
+    ok(gap <= 3000, `and not too slow either (${gap}ms)`);
+});
+
+test('a reeling peer keeps the exchange alive', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(300)));
+    let released = 0;
+    for (let i = 0; i < 40; i++) {
+        const s = g.step(125, duelWorld(
+            { x: 300, y: 0, destX: 300, sameSurface: true,
+                reeling: true }));
+        if (s.throwMass > 0)
+            released++;
+        equal(g._duelPhase, 'exchange',
+            `still exchanging while he reels (step ${i})`);
+    }
+    ok(released > 0, 'released at a reeling peer');
+});
+
+test('a brief peer gap does not disperse the exchange', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(300)));
+    g.step(125, duelWorld()); // his hit row blanks the view
+    g.step(125, duelWorld()); // ...for a tick or two
+    equal(g._duelPhase, 'exchange', 'a brief gap does not disperse');
+    g.step(125, duelWorld(peerAt(300)));
+    equal(g._peerNullMs, 0, 'the null timer reset on return');
+});
+
+test('a spent duel budget disperses', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(300)));
+    let spent = false;
+    for (let i = 0; i < 200 && !spent; i++) {
+        g.step(125, duelWorld(peerAt(300)));
+        if (g._duelThrowsLeft <= 0)
+            spent = true;
+    }
+    ok(spent, 'the budget ran dry');
+    g.step(125, duelWorld(peerAt(300)));
+    equal(g._duelPhase, 'disperse',
+        'a spent budget disperses on the next tick');
+});
+
+test('retaliation inside a duel draws from the duel budget', () => {
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(800))); // peer to the right
+    // Wait for exactly one own release, then the counterpunch.
+    for (let i = 0; i < 40 && g._duelThrowsLeft !== 3; i++)
+        g.step(125, duelWorld(peerAt(800)));
+    equal(g._duelThrowsLeft, 3, 'one own ball spent');
+    equal(g._throwsLeft, 2, 'whim budget intact');
+    // A ball to the face from the left; the row runs its four
+    // frames, then the counterpunch.
+    g.hitBy(600);
+    let retaliated = false;
+    for (let i = 0; i < 80 && !retaliated; i++) {
+        const s = g.step(125, duelWorld(peerAt(800)));
+        if (s.throwMass > 0 && g._duelThrowsUsed === 2)
+            retaliated = true;
+    }
+    ok(retaliated, 'the counterpunch fired');
+    equal(g._duelThrowsLeft, 2, 'drawn from the duel budget');
+    equal(g._throwsLeft, 2, 'whim budget untouched');
+    equal(g._throwsUsed, 0, 'whim counters untouched');
+});
+
+test('whim throws survive outside duels', () => {
+    const g = duelGnome(seqRandom(0.5, 0.1, 0), digGround(1000, 6));
+    for (let i = 0; i < 100 && g._state !== 'acting'; i++)
+        g.step(16, SNOWY); // no peer: no duel, the old whim path
+    equal(g._action, ACTIONS.indexOf('snowball-throw'),
+        'a solo gnome still picks the whim throw');
+    let released = false;
+    for (let i = 0; i < 200 && !released; i++) {
+        const s = g.step(16, SNOWY);
+        if (s.throwMass > 0)
+            released = true;
+    }
+    ok(released, 'the whim release fired');
+    equal(g._throwsLeft, 1, 'whim budget spent');
+    equal(g._duelThrowsLeft, 0, 'duel budget untouched outside duels');
+    equal(g._duelPhase, 0, 'no episode outside duels');
+});
