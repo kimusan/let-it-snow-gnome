@@ -31,8 +31,8 @@ export class BallSim {
     constructor({ max = 3 } = {}) {
         this._pool = [];
         for (let i = 0; i < max; i++)
-            this._pool.push({ active: false, x: 0, y: 0, vx: 0,
-                vy: 0, mass: 0, thrownBy: null });
+            this._pool.push({ active: false, slot: i, x: 0, y: 0,
+                vx: 0, vy: 0, mass: 0, thrownBy: null });
         // Reused active list: launch/retire keep it in sync; no
         // per-step allocation.
         this.balls = [];

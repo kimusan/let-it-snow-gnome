@@ -8,8 +8,9 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, MARGIN, pickLanding }
+import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding }
     from './gnomeBrain.js';
+import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
 
 const TICK_MS = 125; // 8 fps
@@ -47,6 +48,17 @@ const PERSONALITY_SCALE = [1, 1, 1, 1, 0.7, 0.7];
 const TOSS_FLAKES = 3;
 const TOSS_VX = [40, 100];
 const TOSS_VY = [-200, -80];
+// Snowballs: pooled actors (one per sim slot, created on first
+// use), white circle art, head-hit geometry. All ball coordinates
+// are monitor-local, like the gnome actors' coordinate space.
+const BALL_MAX = 3;
+const BALL_R = 5; // visual radius, px
+const BALL_HEAD_R = 25; // hit radius against a head
+const BALL_HEAD_H = 0.7; // head height as a share of the sprite
+const THROW_HAND_H = 40; // release height above the feet (brain)
+const SPLAT_FLAKES = 3;
+const SPLAT_VX = 30;
+const SPLAT_VY = [40, 120];
 // Which sheet and row holds each action's 4 frames; the index IS
 // the ACTIONS index (gnomeBrain.js). 'main' = gnomeN.png, the
 // strings are the auxiliary sheet suffixes.
@@ -102,6 +114,30 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
     return { image, w: dw, h: dh };
 }
 
+function makeBallTexture(r) {
+    // A white circle, premultiplied, built once and shared by all
+    // ball actors.
+    const d = r * 2;
+    const px = new Uint8Array(d * d * 4);
+    for (let y = 0; y < d; y++) {
+        for (let x = 0; x < d; x++) {
+            const dx = x - r + 0.5;
+            const dy = y - r + 0.5;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const a = dist <= r - 1 ? 255
+                : dist <= r ? Math.round(255 * (r - dist)) : 0;
+            const i = (y * d + x) * 4;
+            px[i] = a;
+            px[i + 1] = a;
+            px[i + 2] = a;
+            px[i + 3] = a;
+        }
+    }
+    const image = new Clutter.Image();
+    image.set_data(px, Cogl.PixelFormat.RGBA_8888_PRE, d, d, d * 4);
+    return image;
+}
+
 export class GnomeLayer {
     constructor({ stage, monitor, worldProvider, shellProxy, dir,
         snapshot, spawnFlake = null }) {
@@ -116,6 +152,15 @@ export class GnomeLayer {
         this._director = new GnomeDirector({ random: this._random });
         this._gnomes = []; // { brain, actor, id, ground, originX, landingY, lastW }
         this._textures = null; // [personality][action][frame] -> {image,w,h}
+        // Snowballs: pooled sim, shared circle texture, lazily
+        // created actors (tracked for teardown), reused target
+        // objects for the brain's aim (no per-tick allocation).
+        this._ballSim = null;
+        this._ballTex = null;
+        this._ballActors = [];
+        this._targets = [];
+        this._targetPool = [{ x: 0, y: 0, destX: 0 },
+            { x: 0, y: 0, destX: 0 }, { x: 0, y: 0, destX: 0 }];
         this._timer = 0;
         this._ticker = null;
         this._journalAcc = 0;
@@ -138,6 +183,8 @@ export class GnomeLayer {
         // Any personality loadable at all? (Per-personality
         // degradation: partial loads keep the feature alive.)
         this._texOk = this._textures.some(t => t !== null);
+        this._ballSim = new BallSim({ max: BALL_MAX });
+        this._ballTex = makeBallTexture(BALL_R);
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -167,6 +214,9 @@ export class GnomeLayer {
             }
         }
         this._gnomes.length = 0;
+        this._teardownBalls();
+        this._ballSim = null;
+        this._ballTex = null;
         this._ticker = null;
         this._textures = null;
     }
@@ -316,6 +366,8 @@ export class GnomeLayer {
             // layer must not re-anchor anyone to them (review I2).
             for (const g of this._gnomes)
                 g.actor.hide();
+            for (const a of this._ballActors)
+                if (a) a.hide();
             this._snapshot?.consumed();
             return;
         }
@@ -354,16 +406,25 @@ export class GnomeLayer {
             this._resolveGround(g, alive, monX, monY, monW);
             // One shared world object: surfaceVelocity is the only
             // per-gnome field, set just before the step that reads
-            // it (no allocations on the tick path).
+            // it (no allocations on the tick path). v1.4: targets
+            // follows the same lifetime - built per thrower, cleared
+            // right after, so a stale list never reaches another
+            // gnome's step.
             world.surfaceVelocity = alive && snapshot.velocityOf
                 ? (snapshot.velocityOf(g.id) || 0) : 0;
+            world.targets = this._targetsFor(g);
             const state = brain.step(dtMs, world);
+            world.targets = null;
             if (state.toss > 0 && this._spawnFlake)
                 this._tossFlakes(g, state, monX, monY);
+            if (state.throwMass > 0)
+                this._launchBall(g, state, monX, monY);
             if (brain._state === 'falling')
                 this._resolveFall(g, state, alive, monX, monY, monW, monH);
             this._syncActor(g, state);
         }
+
+        this._stepBalls(dtMs, alive, snapshot, monX, monY, monW, monH);
         // Gone gnomes are NOT culled here: the director must see
         // them in the next update's population to report them as
         // departures (which is what frees their arrival slot).
@@ -727,6 +788,205 @@ export class GnomeLayer {
         }
     }
 
+    /** Throw targets for one gnome's step, in HIS surface-local
+     * frame - or null. Only a gnome currently acting a throw needs
+     * them; everyone else steps without the field. Reused target
+     * objects (max 3 concurrent gnomes, one is the thrower). */
+    _targetsFor(thrower) {
+        const brain = thrower.brain;
+        if (brain._state !== 'acting' ||
+            brain._action !== ACTIONS.indexOf('snowball-throw'))
+            return null;
+        const targets = this._targets;
+        targets.length = 0;
+        let n = 0;
+        for (const g of this._gnomes) {
+            if (g === thrower || !g.state || !g.state.visible)
+                continue;
+            const b = g.brain;
+            if (b._state === 'parachuting' || b._state === 'falling' ||
+                b._hanging)
+                continue;
+            const t = this._targetPool[n++];
+            // The brain speaks thrower-surface-local x and
+            // monitor-local y; destX leads a walker to where he is
+            // heading.
+            t.x = g.originX + g.state.x - thrower.originX;
+            t.y = g.state.y;
+            t.destX = g.originX + b.destinationX() - thrower.originX;
+            targets.push(t);
+        }
+        return targets.length > 0 ? targets : null;
+    }
+
+    /** The hand-release became a real ball: monitor-global coords,
+     * velocity as solved. A full pool means the ball never left
+     * his hand - the mass goes straight back on his pile. */
+    _launchBall(g, state, monX, monY) {
+        if (!this._ballSim)
+            return;
+        const gx = monX + g.originX + state.x;
+        const gy = monY + state.y - THROW_HAND_H;
+        const ball = this._ballSim.launch(gx, gy, state.throwVx,
+            state.throwVy, state.throwMass, g);
+        if (!ball) {
+            g.ground.addSnow(state.x, state.throwMass);
+            return;
+        }
+        // Landing surfaces must be strictly below the throw origin
+        // (a window top above his hand must not catch the ball on
+        // its way up); see _ballLandingTop.
+        ball.startY = gy;
+    }
+
+    /** One flight pass: step the sim, resolve hits and landings,
+     * sync the survivors' actors. */
+    _stepBalls(dtMs, alive, snapshot, monX, monY, monW, monH) {
+        const sim = this._ballSim;
+        if (!sim || sim.balls.length === 0)
+            return;
+        sim.step(dtMs);
+        // Retiring mutates the active list; iterate a snapshot of
+        // it (flights are rare, this is not the hot path).
+        const flying = sim.balls.slice();
+        for (const ball of flying) {
+            const victim = this._ballHitVictim(ball, monX, monY);
+            if (victim) {
+                this._retireBall(ball);
+                const thrower = ball.thrownBy;
+                const throwerX = thrower && thrower.state
+                    ? monX + thrower.originX + thrower.state.x
+                    : ball.x;
+                // The reaction is the brain's call (hat events and
+                // mid-hit victims no-op it; the splat still lands).
+                victim.brain.hitBy(throwerX - monX - victim.originX);
+                victim.ground.addSnow(victim.state.x, ball.mass);
+                continue;
+            }
+            const top = this._ballLandingTop(ball, alive, snapshot,
+                monY, monH);
+            if (ball.y >= top) {
+                this._retireBall(ball);
+                this._splatBall(ball, top);
+            }
+        }
+        for (const ball of sim.balls) {
+            const a = this._ballActor(ball.slot);
+            if (a) {
+                a.set_translation(Math.round(ball.x - BALL_R),
+                    Math.round(ball.y - BALL_R), 0);
+                a.show();
+            }
+        }
+    }
+
+    /** First grounded, visible gnome whose head the ball has
+     * reached (never the thrower himself). */
+    _ballHitVictim(ball, monX, monY) {
+        for (const g of this._gnomes) {
+            if (g === ball.thrownBy || !g.state || !g.state.visible)
+                continue;
+            const brain = g.brain;
+            if (brain._state === 'parachuting' ||
+                brain._state === 'falling' || brain._hanging)
+                continue;
+            const headX = monX + g.originX + g.state.x;
+            const headY = monY + g.state.y - BALL_HEAD_H * g.actorH;
+            if (hitHead(ball, headX, headY, BALL_HEAD_R))
+                return g;
+        }
+        return null;
+    }
+
+    /** The top edge the ball lands on: landable surface in the
+     * monitor, the panel line, or the monitor floor. Surfaces at
+     * or above the throw origin are excluded - the ball starts
+     * below their tops and must not splat on the way up. */
+    _ballLandingTop(ball, alive, snapshot, monY, monH) {
+        let top = monY + monH;
+        if (alive && snapshot) {
+            for (const s of snapshot.surfaces) {
+                if (s.monitor !== this._monitor || !this._landable(s))
+                    continue;
+                if (ball.x < s.x || ball.x > s.x + s.w)
+                    continue;
+                if (s.y < ball.startY + 1)
+                    continue;
+                if (s.y < top)
+                    top = s.y;
+            }
+            const dockLine = this._dockLine(snapshot);
+            if (dockLine !== null && dockLine >= ball.startY + 1 &&
+                dockLine < top)
+                top = dockLine;
+        }
+        return top;
+    }
+
+    /** A landed ball is 2-3 event flakes sharing its exact mass:
+     * the existing machinery deposits it wherever they fall. */
+    _splatBall(ball, topY) {
+        if (!this._spawnFlake)
+            return;
+        const n = 2 +
+            Math.floor(this._random.next() * (SPLAT_FLAKES - 1));
+        const each = ball.mass / n;
+        for (let i = 0; i < n; i++) {
+            const vx = (this._random.next() * 2 - 1) * SPLAT_VX;
+            const vy = SPLAT_VY[0] +
+                this._random.next() * (SPLAT_VY[1] - SPLAT_VY[0]);
+            this._spawnFlake(ball.x, topY - 4, vx, vy, each);
+        }
+    }
+
+    /** End of flight: free the slot, hide its actor. The ball
+     * object stays pooled with its last position (ghosts are
+     * inert: retire removes them from the step list). */
+    _retireBall(ball) {
+        this._ballSim.retire(ball);
+        const a = this._ballActors[ball.slot];
+        if (a)
+            a.hide();
+    }
+
+    /** The pooled actor for a sim slot, created on first use and
+     * reused for the slot's lifetime (destroyed only on
+     * disable/cull, never per flight). */
+    _ballActor(slot) {
+        let a = this._ballActors[slot];
+        if (!a) {
+            const stageActor =
+                this._stage.monitorActors.get(this._monitor);
+            if (!stageActor)
+                return null; // monitor gone: the flight resolves
+                             // without an actor
+            a = new Clutter.Actor({ reactive: false });
+            a.set_content(this._ballTex);
+            a.set_size(BALL_R * 2, BALL_R * 2);
+            stageActor.add_child(a);
+            this._ballActors[slot] = a;
+        }
+        return a;
+    }
+
+    /** Retire every flight and destroy the pooled actors. */
+    _teardownBalls() {
+        if (this._ballSim) {
+            for (const ball of this._ballSim.balls.slice())
+                this._ballSim.retire(ball);
+        }
+        for (const a of this._ballActors) {
+            if (a) {
+                try {
+                    a.destroy();
+                } catch (e) {
+                    // stage already gone
+                }
+            }
+        }
+        this._ballActors = [];
+    }
+
     _cullAll() {
         for (const g of this._gnomes) {
             try {
@@ -736,10 +996,17 @@ export class GnomeLayer {
             }
         }
         this._gnomes.length = 0;
+        // No gnomes, no fights: flights in the air resolve to
+        // nothing rather than haunting a creature-free desktop.
+        this._teardownBalls();
     }
 
     _syncActor(g, state) {
         const tex = this._textures[g.brain.personality][state.action][state.frame];
+        // Kept for the ball wiring: live pose (reused brain out)
+        // and sprite height for the head-hit geometry.
+        g.state = state;
+        g.actorH = tex.h;
         g.actor.set_content(tex.image);
         g.actor.set_size(tex.w, tex.h);
         const w = tex.w;
