@@ -8,6 +8,8 @@ The gnomes prefer it that way. People who notice gnomes tend to ask questions, a
 
 ## Brum — The Keeper of Clear Paths
 
+<img src="../gnomes/profiles/brum-profile.png" width="220" alt="Portrait of Brum, the keeper of clear paths, in his red hat with his shovel">
+
 Brum has been clearing snow for longer than anyone can remember. He claims to remember the first winter, although his account mostly concerns how badly everyone else handled it.
 
 With his red hat pulled low and his shovel polished through decades of complaining, he patrols the desktop looking for blocked paths, dangerous drifts, and evidence that Pip has been "helping." He considers sunshine suspicious, rain unnecessary, and snow a personal challenge issued by the sky.
@@ -21,6 +23,8 @@ If you shake his window, he grips the edge with astonishing strength and looks d
 He remembers faces.
 
 ## Pip — The Courier Who Took a Shortcut
+
+<img src="../gnomes/profiles/pip-profile.png" width="220" alt="Portrait of Pip, the courier, in his blue hat with his yellow parachute">
 
 Pip became the village courier because he liked visiting people. The actual delivery of things was a useful excuse.
 
@@ -37,6 +41,8 @@ Pip shovels snow with cheerful energy, although his piles occasionally obstruct 
 Somehow, he still knows everybody's news before anybody else.
 
 ## Moss — The Expert in Doing Very Little
+
+<img src="../gnomes/profiles/moss-profile.png" width="220" alt="Portrait of Moss, the expert in doing very little, in his green hat beneath his umbrella">
 
 Moss once entered a gardening competition and won by falling asleep.
 
@@ -56,6 +62,8 @@ Once attached, however, he is remarkably difficult to move.
 
 ## Tova — The Woman Who Mended the Sky
 
+<img src="../gnomes/profiles/tova-profile.png" width="220" alt="Portrait of Tova, the woman who mended the sky, in her purple hat with her silver braids">
+
 Tova spent most of her working life making ropes, mending sails, and repairing equipment after somebody said, "It should probably hold."
 
 She recognises that sentence immediately. She dislikes it more than Brum dislikes sleet.
@@ -74,6 +82,8 @@ Anyone attempting to wake her had better have a worthwhile repair.
 
 ## Nils — The Boy with Something in His Pocket
 
+<img src="../gnomes/profiles/nils-profile.png" width="220" alt="Portrait of Nils, the boy with something in his pocket, in his mustard-yellow hat">
+
 Nils has never returned from a walk with empty pockets.
 
 There is always a useful pebble, an interesting spring, a bent nail that could become something, or a mechanism whose original owner is still looking for it.
@@ -91,6 +101,8 @@ When a window shakes, he braces himself and tries to work out its rhythm.
 At the highest speed, the research pauses while he concentrates on his fingers.
 
 ## Freja — The Girl Who Read the Weather
+
+<img src="../gnomes/profiles/freja-profile.png" width="220" alt="Portrait of Freja, the girl who read the weather, in her turquoise hat with her blonde plaits">
 
 Freja can spot the first snowflake before anyone else has found their shovel.
 
