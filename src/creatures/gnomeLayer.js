@@ -8,7 +8,8 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding }
+import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding,
+    landingWeight, THROW_RANGE_PX }
     from './gnomeBrain.js';
 import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
@@ -153,6 +154,10 @@ export class GnomeLayer {
         this._targets = [];
         this._targetPool = [{ x: 0, y: 0, destX: 0 },
             { x: 0, y: 0, destX: 0 }, { x: 0, y: 0, destX: 0 }];
+        // v1.4 duels: the nearest duel-ready peer for one gnome's
+        // step, same reused-object lifetime as _targets.
+        this._peer = { x: 0, y: 0, destX: 0, sameSurface: false,
+            reeling: false };
         this._timer = 0;
         this._ticker = null;
         // Synthetic idle clock for always mode (wall-time based);
@@ -486,7 +491,9 @@ export class GnomeLayer {
             world.surfaceVelocity = alive && snapshot.velocityOf
                 ? (snapshot.velocityOf(g.id) || 0) : 0;
             world.targets = this._targetsFor(g);
+            world.peer = this._peerFor(g);
             const state = brain.step(dtMs, world);
+            world.peer = null;
             world.targets = null;
             if (state.toss > 0 && this._spawnFlake)
                 this._tossFlakes(g, state, monX, monY);
@@ -618,7 +625,10 @@ export class GnomeLayer {
         if (!this._textures[personality])
             return;
         // Snow-biased choice over the landable surfaces (pure
-        // pickLanding; weight = pile mass with a dry-day floor).
+        // pickLanding + landingWeight's damped pile bias: dry
+        // windows still win arrivals). While it snows, a surface
+        // hosting a grounded gnome gets a strong pair-formation
+        // bonus, and the chute aims near him.
         const cands = [];
         for (const s of snapshot.surfaces) {
             if (s.monitor !== this._monitor || !this._landable(s))
@@ -626,9 +636,22 @@ export class GnomeLayer {
             const profile = snapshot.profileFor(s.id);
             if (!profile)
                 continue;
-            const snow = profile.totalSnow();
-            cands.push({ id: s.id, kind: s.kind, x: s.x, y: s.y, w: s.w,
-                profile, weight: Math.max(1, snow) });
+            const cand = { id: s.id, kind: s.kind, x: s.x, y: s.y,
+                w: s.w, profile, weight: landingWeight(profile.totalSnow()) };
+            if (world.snowing) {
+                for (const g of this._gnomes) {
+                    const b = g.brain;
+                    if (g.id !== s.id || !g.state || !g.state.visible)
+                        continue;
+                    if (b._state !== 'entering' && b._state !== 'acting' &&
+                        b._state !== 'stepOff')
+                        continue;
+                    cand.weight += 8;
+                    if (cand.hostX === undefined)
+                        cand.hostX = g.originX + g.state.x - s.x;
+                }
+            }
+            cands.push(cand);
         }
         const cand = pickLanding(cands, this._random);
         if (!cand)
@@ -649,7 +672,11 @@ export class GnomeLayer {
             }
         }
         let dropX;
-        if (maxH < 1)
+        if (cand.hostX !== undefined)
+            // Pair formation: chute in within 200px of the host.
+            dropX = Math.max(lo, Math.min(hi,
+                cand.hostX + (this._random.next() * 2 - 1) * 200));
+        else if (maxH < 1)
             dropX = lo + this._random.next() * (hi - lo);
         else
             dropX = Math.max(lo, Math.min(hi,
@@ -896,6 +923,66 @@ export class GnomeLayer {
             targets.push(t);
         }
         return targets.length > 0 ? targets : null;
+    }
+
+    /** The nearest duel-ready peer for one gnome's step, in HIS
+     * surface-local frame - or null. Only a grounded, snow-supplied
+     * gnome with throw art gets a view at all, and only grounded,
+     * open, snow-supplied, reachable peers are candidates: every
+     * offered duel is mutual, nobody stands frozen staring at an
+     * out-of-range cross-surface gnome, and a dispersing or
+     * cooling-down gnome is skipped for the next-nearest. Reused
+     * object, like _targets - never retained. */
+    _peerFor(g) {
+        const brain = g.brain;
+        if (brain._state !== 'entering' && brain._state !== 'acting' &&
+            brain._state !== 'stepOff')
+            return null;
+        if (brain._hanging || !brain._groundHasSnow())
+            return null;
+        if (!this._hasThrowArt(brain.personality))
+            return null;
+        const peer = this._peer;
+        let bestD = Infinity;
+        let found = false;
+        for (const o of this._gnomes) {
+            if (o === g || !o.state || !o.state.visible)
+                continue;
+            const ob = o.brain;
+            if (ob._state === 'parachuting' || ob._state === 'falling' ||
+                ob._state === 'leaving' || ob._state === 'gone' ||
+                ob._hanging)
+                continue;
+            if (!ob.openToDuel())
+                continue;
+            if (!ob._groundHasSnow() ||
+                !this._hasThrowArt(ob.personality))
+                continue;
+            // Monitor-frame distance decides reachability; the
+            // reported x is the viewer's surface-local frame.
+            const dx = (o.originX + o.state.x) -
+                (g.originX + g.state.x);
+            const sameSurface = o.id === g.id;
+            if (!sameSurface && Math.abs(dx) > THROW_RANGE_PX)
+                continue;
+            if (Math.abs(dx) < bestD) {
+                bestD = Math.abs(dx);
+                peer.x = o.originX + o.state.x - g.originX;
+                peer.y = o.state.y;
+                peer.destX = o.originX + ob.destinationX() - g.originX;
+                peer.sameSurface = sameSurface;
+                peer.reeling = !!ob._hitActive;
+                found = true;
+            }
+        }
+        return found ? peer : null;
+    }
+
+    /** Does this personality have packed throw-row textures? */
+    _hasThrowArt(personality) {
+        const avail = this._avail[personality];
+        return avail !== undefined &&
+            avail.includes(ACTIONS.indexOf('snowball-throw'));
     }
 
     /** The hand-release became a real ball: monitor-global coords,

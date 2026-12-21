@@ -119,11 +119,16 @@ disappear at once when the master switch or the Creatures
 click-through, capped at three, and drawn on a slow timer of
 their own that stays off the weather simulation's hot path.
 
-When at least two gnomes are around and there is snow to be had,
-they may start a snowball fight: a thrower leads his aim at where
-a fellow gnome is heading, and a hit turns the victim to face the
-thrower before he throws back — usually. Exchanges stay civilized
-(a few balls per visit), sometimes a ball is just lobbed off into
+When the ground is snowy and at least two gnomes are around, they
+seek each other out for snowball fights: a gnome who spots a
+duel-ready peer hurries over, squares up facing him, and the two
+exchange balls until the scrap runs its course — then disperse in
+opposite directions for a stretch of shoveling before anyone
+feels like another round. A thrower leads his aim at where a
+fellow gnome is heading, and a hit turns the victim to face the
+thrower before he throws back. Parachuting arrivals prefer to
+land near a gnome already present, so pairs actually form.
+Sometimes a ball is just lobbed off into
 the open for the joy of it, and every ball is honest snow: dug
 from a real pile, and settled back where it ends up — splatted as
 real flakes on a surface or the panel, or added to a fellow
