@@ -13,6 +13,10 @@ const DRIP_RATE = 0.3;
 const DRIP_AMOUNT = 1.5;
 // Exponential decay of side flow per second (evaporation/soak-in).
 const FLOW_DECAY = 0.05;
+// Interior depth cap (px). The pile canvas draws at most this
+// height; snow piled deeper would be invisible while gnomes'
+// feet still climb it (live-round finding).
+export const SNOW_MAX_DEPTH = 63;
 
 /**
  * A 1-D snow depth field along one surface's top edge, sampled every
@@ -24,12 +28,13 @@ const FLOW_DECAY = 0.05;
  * (heightAt is the pile height above the edge line).
  */
 export class DepthProfile {
-    constructor({ width, resolution = 6, edgeLimit = 40, slopeThreshold = 1.0, waterLimit = 6 } = {}) {
+    constructor({ width, resolution = 6, edgeLimit = 40, slopeThreshold = 1.0, waterLimit = 6, depthLimit = SNOW_MAX_DEPTH } = {}) {
         this.width = width;
         this.resolution = resolution;
         this.edgeLimit = edgeLimit;
         this.slopeThreshold = slopeThreshold;
         this.waterLimit = waterLimit;
+        this.depthLimit = depthLimit;
         this._n = Math.max(2, Math.ceil(width / resolution) + 1);
         this._columns = new Float64Array(this._n);
         this._water = new Float64Array(this._n);
@@ -40,6 +45,13 @@ export class DepthProfile {
         this._leftFlow = 0;
         this._rightFlow = 0;
         this._dripCarry = [0, 0]; // [left, right]
+        // Snow that fit nowhere: a fully capped profile keeps
+        // receiving, and the surplus waits here for the next
+        // step() to tumble it off the edges. _overCap marks
+        // columns stacked past the cap by the rare concentration
+        // paths (resize pour, plow banking) for the step sweep.
+        this._spill = 0;
+        this._overCap = false;
         this.isDirty = false;
     }
 
@@ -51,7 +63,43 @@ export class DepthProfile {
     addSnow(x, amount) {
         if (!Number.isFinite(amount) || amount <= 0)
             return;
-        this._columns[this._index(x)] += amount;
+        const cols = this._columns;
+        const i = this._index(x);
+        const room = this.depthLimit - cols[i];
+        if (room >= amount) {
+            cols[i] += amount;
+        } else {
+            // The pile never grows past the drawn cap: deposit
+            // what fits, spread the rest outward to the nearest
+            // columns with room (mass stays on the pile), and
+            // hold anything that fit nowhere as spill.
+            cols[i] = this.depthLimit;
+            let left = amount - Math.max(0, room);
+            let lo = i - 1;
+            let hi = i + 1;
+            while (left > 0 && (lo >= 0 || hi < this._n)) {
+                if (lo >= 0) {
+                    const r = this.depthLimit - cols[lo];
+                    if (r > 0) {
+                        const t = Math.min(r, left);
+                        cols[lo] += t;
+                        left -= t;
+                    }
+                    lo--;
+                }
+                if (hi < this._n && left > 0) {
+                    const r = this.depthLimit - cols[hi];
+                    if (r > 0) {
+                        const t = Math.min(r, left);
+                        cols[hi] += t;
+                        left -= t;
+                    }
+                    hi++;
+                }
+            }
+            if (left > 0)
+                this._spill += left;
+        }
         this.isDirty = true;
     }
 
@@ -173,6 +221,15 @@ export class DepthProfile {
         this._columns = cols;
         this._water = water;
         this._transfers = new Float64Array(n2);
+        // A narrowing pour clamps out-of-range mass into the edge
+        // columns and can stack them past the cap; flag it for
+        // the step() sweep instead of scanning here per column.
+        for (let i = 0; i < n2; i++) {
+            if (cols[i] > this.depthLimit) {
+                this._overCap = true;
+                break;
+            }
+        }
         this.isDirty = true;
     }
 
@@ -236,6 +293,44 @@ export class DepthProfile {
                 });
                 this.isDirty = true;
             }
+        }
+
+        // Interior cap sweep: the concentration paths (resize
+        // pour, plow banking) can stack columns past the depth
+        // cap, which the canvas cannot draw and gnomes' feet
+        // would float on. The excess becomes spill.
+        if (this._overCap) {
+            this._overCap = false;
+            for (let i = 0; i < n; i++) {
+                const over = cols[i] - this.depthLimit;
+                if (over > 0) {
+                    cols[i] = this.depthLimit;
+                    this._spill += over;
+                    this.isDirty = true;
+                }
+            }
+        }
+        // Spill: snow that fit nowhere (a fully capped profile
+        // keeps receiving) tumbles off both edges, exactly like
+        // edge-limit shedding - real, mass-carrying flakes.
+        if (this._spill > 0) {
+            const half = this._spill / 2;
+            this._spill = 0;
+            events.push({
+                type: 'fall-off',
+                x: this.columnX(0),
+                amount: half,
+                vx: -30,
+                vy: FALL_OFF_SPEED,
+            });
+            events.push({
+                type: 'fall-off',
+                x: this.columnX(n - 1),
+                amount: half,
+                vx: 30,
+                vy: FALL_OFF_SPEED,
+            });
+            this.isDirty = true;
         }
 
         // Slump: compute transfers from a snapshot so ordering does not
@@ -409,8 +504,11 @@ export class DepthProfile {
                     break;
                 }
             }
-            if (j >= 0)
+            if (j >= 0) {
                 this._columns[j] += snow;
+                if (this._columns[j] > this.depthLimit)
+                    this._overCap = true;
+            }
         }
         this.isDirty = true;
     }

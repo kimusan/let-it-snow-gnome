@@ -198,3 +198,40 @@ test('dig sets isDirty only when mass moved', () => {
     p.dig(0, 60, 1);
     ok(p.isDirty);
 });
+
+test('interior depth is capped and the excess spreads', () => {
+    // Live-round finding: the pile canvas draws at most 63px, so
+    // columns beyond that were invisible snow gnomes stood on.
+    // The simulation caps at the same height; a heavy deposit
+    // spreads its excess to the nearest columns with room
+    // (mass-conserving) instead of piling past the drawn top.
+    const p = new DepthProfile({ width: 120, resolution: 6,
+        edgeLimit: 1000, slopeThreshold: 10.0 });
+    p.addSnow(60, 200);
+    ok(p.heightAt(60) <= 63.001,
+        `deposit column capped (got ${p.heightAt(60)})`);
+    ok(p.heightAt(54) <= 63.001,
+        `spread neighbor capped too (got ${p.heightAt(54)})`);
+    ok(Math.abs(p.totalSnow() - 200) < 0.001,
+        `mass conserved (got ${p.totalSnow()})`);
+    ok(p.heightAt(54) > 0, 'the excess spread to neighbors');
+});
+
+test('a completely full profile sheds its excess off the edges', () => {
+    // Nothing can hold more snow: the excess slides off both
+    // edges as real, mass-carrying fall-off flakes - the same
+    // event the edge limit already emits.
+    const p = new DepthProfile({ width: 120, resolution: 6,
+        edgeLimit: 1000, slopeThreshold: 10.0 });
+    for (let x = 0; x <= 120; x += 6)
+        p.addSnow(x, 63);
+    p.addSnow(60, 30); // nowhere to go
+    const events = p.step(1000, 0);
+    const falls = events.filter(e => e.type === 'fall-off');
+    equal(falls.length, 2, 'one event per edge');
+    const shed = falls.reduce((sum, e) => sum + e.amount, 0);
+    ok(Math.abs(shed - 30) < 0.001, `the excess left the pile (${shed})`);
+    ok(falls[0].vx === -30 && falls[1].vx === 30, 'tumble away from the edges');
+    ok(Math.abs(p.totalSnow() - 21 * 63) < 0.001,
+        `the pile itself kept its cap-full (${p.totalSnow()})`);
+});
