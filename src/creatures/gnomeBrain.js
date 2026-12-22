@@ -101,7 +101,9 @@ const DUEL_BUDGET = 4; // own balls per episode
 const DUEL_CAP = 6; // per-episode cap including retaliations
 const DUEL_STANDOFF_PX = 250; // seek ends inside this distance
 const DUEL_MIN_GAP_PX = 150; // exchange backs off when closer
-const DUEL_MAX_MS = 12000; // exchange deadline
+const DUEL_MAX_MS = 16000; // exchange deadline: a backstop - the
+// budget normally ends the episode first, and the pacing walk
+// between throws (one windup per ball) needs the extra room.
 const PEER_NULL_DISPERSE_MS = 1000; // sustained peer loss
 const RESEEK_MIN_MS = 6000;
 const RESEEK_SPREAD_MS = 4000;
@@ -407,6 +409,11 @@ export class Gnome {
             if (this._duelThrowsLeft <= 0)
                 this._duelThrowsLeft = 1; // the counterpunch grant
             this._counterpunchLeft = 1;
+            // The punch answers NOW, not after the cadence: the
+            // hit usually lands inside the victim's own cooldown,
+            // and waiting it out mimes the windup (live-round
+            // finding) - one sequence must mean one ball.
+            this._throwCooldownMs = 0;
             this._action = ACTIONS.indexOf('snowball-throw');
             this._relocateTo = null;
             // The frame advance already ran this tick; loopFrame 0
@@ -474,7 +481,7 @@ export class Gnome {
             this._facing = Math.sign(peer.x - this._x) ||
                 this._facing;
             if (Math.abs(peer.x - this._x) <= THROW_RANGE_PX)
-                this._enterExchange();
+                this._enterExchange(peer.x);
             else
                 this._enterSeek(peer);
             return;
@@ -503,7 +510,7 @@ export class Gnome {
                 this._peerNullMs = 0;
                 this._lastPeerX = peer.x;
                 if (Math.abs(peer.x - this._x) <= DUEL_STANDOFF_PX) {
-                    this._enterExchange();
+                    this._enterExchange(peer.x);
                 } else {
                     // Chase the peer's current position each tick;
                     // the walk (and facing) run here, not in the
@@ -572,11 +579,53 @@ export class Gnome {
                         this._action =
                             ACTIONS.indexOf('snowball-throw');
                     }
+                } else if (this._throwCooldownMs > 0) {
+                    // Between own throws (live-round finding: the
+                    // row looped 3-5 times as a stance, miming
+                    // windups with no ball). One sequence means
+                    // one snowball: finish the loop that just
+                    // released, then pace - a short shuffle,
+                    // facing the peer - until the cooldown
+                    // expires.
+                    if (this._action ===
+                        ACTIONS.indexOf('snowball-throw')) {
+                        if (boundary && this._frame === 0) {
+                            this._action = ACTIONS.indexOf('walk');
+                            this._frame = 0;
+                            this._loopFrame = 1;
+                            this._pickShuffleSpot(peer.x);
+                        }
+                    } else if (this._walk(dtMs, this._spot,
+                        this._speed)) {
+                        this._pickShuffleSpot(peer.x);
+                    }
+                    if (this._action === ACTIONS.indexOf('walk'))
+                        this._facing =
+                            Math.sign(peer.x - this._x) ||
+                            this._facing;
                 } else {
-                    // In range with room to swing: the throw row
-                    // owns the sprite again (re-asserted every
-                    // tick - the back-off may have just ended).
-                    this._action = ACTIONS.indexOf('snowball-throw');
+                    // Armed: exactly one windup shows - the
+                    // release fires inside it, then the cooldown
+                    // branch walks him off the row. The row only
+                    // starts on a fresh loop so the full
+                    // pick-up-and-throw sequence reads.
+                    if (this._action !==
+                        ACTIONS.indexOf('snowball-throw')) {
+                        if (boundary && this._frame === 0) {
+                            this._action =
+                                ACTIONS.indexOf('snowball-throw');
+                            this._frame = 0;
+                            this._loopFrame = 1;
+                        } else {
+                            // Finish the shuffle stride while
+                            // waiting for the fresh loop.
+                            this._walk(dtMs, this._spot,
+                                this._speed);
+                            this._facing =
+                                Math.sign(peer.x - this._x) ||
+                                this._facing;
+                        }
+                    }
                 }
             } else {
                 this._peerNullMs += dtMs;
@@ -610,12 +659,35 @@ export class Gnome {
         this._spot = peer.x;
     }
 
-    _enterExchange() {
+    _enterExchange(peerX) {
         this._duelPhase = 'exchange';
-        this._action = ACTIONS.indexOf('snowball-throw');
+        this._action = ACTIONS.indexOf('walk');
         this._relocateTo = null;
         this._loopFrame = 1;
         this._frame = 0;
+        this._pickShuffleSpot(peerX);
+    }
+
+    /** A short pacing stride between exchange throws: 20-70px
+     * either way, kept inside the surface margins and the
+     * fighting band on his side of the peer (never inside the
+     * minimum gap, never out of throw range), so the shuffle
+     * never fights the backpedal or walks out of the duel. */
+    _pickShuffleSpot(peerX) {
+        const dir = this._random.next() < 0.5 ? -1 : 1;
+        let spot = this._x + dir * (20 + this._random.next() * 50);
+        spot = Math.min(Math.max(spot, MARGIN),
+            this._ground.width - MARGIN);
+        const gapSide = this._x <= peerX ? -1 : 1;
+        const lo = Math.max(MARGIN,
+            gapSide < 0 ? peerX - THROW_RANGE_PX
+                : peerX + DUEL_MIN_GAP_PX);
+        const hi = Math.min(this._ground.width - MARGIN,
+            gapSide < 0 ? peerX - DUEL_MIN_GAP_PX
+                : peerX + THROW_RANGE_PX);
+        if (hi > lo)
+            spot = Math.min(Math.max(spot, lo), hi);
+        this._spot = spot;
     }
 
     _startDisperse() {

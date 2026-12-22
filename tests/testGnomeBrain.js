@@ -1647,8 +1647,8 @@ test('a peer in throw range starts the exchange at once', () => {
     g.step(125, duelWorld());
     g.step(125, duelWorld(peerAt(800))); // 300px: in range
     equal(g._duelPhase, 'exchange', 'exchange phase');
-    equal(g._action, ACTIONS.indexOf('snowball-throw'),
-        'throw row');
+    equal(g._action, ACTIONS.indexOf('walk'),
+        'paces at entry - no mime windup before a ball is due');
     ok(g._throwCooldownMs >= 500 && g._throwCooldownMs < 1500,
         `initial cooldown (${g._throwCooldownMs})`);
 });
@@ -1662,7 +1662,8 @@ test('seek closes to standoff range and enters the exchange', () => {
     for (let i = 0; i < 40 && g._duelPhase === 'seek'; i++)
         g.step(125, duelWorld(peerAt(950)));
     equal(g._duelPhase, 'exchange', 'reached the standoff');
-    equal(g._action, ACTIONS.indexOf('snowball-throw'), 'throw row');
+    equal(g._action, ACTIONS.indexOf('walk'),
+        'paces into the exchange, windup only when armed');
     ok(Math.abs(950 - g._x) <= 250, `inside standoff (${950 - g._x})`);
 });
 
@@ -1766,7 +1767,8 @@ test('the exchange faces the peer and throws on cadence', () => {
     g.step(125, duelWorld(peerAt(300)));
     equal(g._duelPhase, 'exchange');
     equal(g._facing, -1, 'faces the peer');
-    equal(g._action, ACTIONS.indexOf('snowball-throw'), 'throw row');
+    equal(g._action, ACTIONS.indexOf('walk'),
+        'paces at entry, windup only when armed');
     // Entry cooldown 1000ms (random 0.5): no release before it.
     let firstAt = -1;
     for (let i = 0; i < 40 && firstAt < 0; i++) {
@@ -2008,9 +2010,10 @@ test('the episode caps at six balls', () => {
     ok(released, 'the sixth ball fired');
     equal(g._duelThrowsUsed, 6, 'six is the cap');
     equal(g._duelThrowsLeft, 0, 'the budget is spent');
-    // Let the disperse start, then keep its walk long so the
-    // cap, not the walk's end, is what the second hit meets.
-    g.step(125, duelWorld(peerAt(300)));
+    // The punch's loop winds down (follow-through frames), then
+    // the spent budget disperses on the next maintenance tick.
+    for (let i = 0; i < 6 && g._duelPhase === 'exchange'; i++)
+        g.step(125, duelWorld(peerAt(300)));
     equal(g._duelPhase, 'disperse');
     g._disperseTarget = g._x + 300;
     for (let i = 0; i < 4; i++)
@@ -2122,4 +2125,69 @@ test('the exchange keeps a minimum separation', () => {
     ok(!thrownTooClose, 'no ball left his hand while overlapped');
     ok(spacedThrow, 'threw once at fighting distance');
     ok(g._x < 500, `he backed off first (x=${g._x})`);
+});
+
+test('an exchange shows one windup per ball and paces between', () => {
+    // Live-round finding: the throw row looped 3-5 times between
+    // releases - mime windups with no ball. One sequence must
+    // mean one snowball, with walking in between (user ruling).
+    const g = duelGnome(seqRandom(0.5, 0.9, 0.2), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(800)));
+    equal(g._duelPhase, 'exchange');
+    equal(g._action, ACTIONS.indexOf('walk'),
+        'paces before the first throw, no mime windup');
+    let throwRun = 0, releases = 0, walkBetween = 0, maxRun = 0;
+    let sawWalkSinceRelease = false;
+    for (let i = 0; i < 200 && g._duelPhase === 'exchange'; i++) {
+        const s = g.step(125, duelWorld(peerAt(800)));
+        if (g._action === ACTIONS.indexOf('snowball-throw')) {
+            throwRun++;
+            maxRun = Math.max(maxRun, throwRun);
+        } else {
+            throwRun = 0;
+            if (releases > 0)
+                sawWalkSinceRelease = true;
+        }
+        if (s.throwMass > 0) {
+            releases++;
+            ok(throwRun <= 5,
+                `ball left after ${throwRun} windup ticks (release ${releases})`);
+            if (releases > 1)
+                ok(sawWalkSinceRelease,
+                    'paced between throws');
+            sawWalkSinceRelease = false;
+            throwRun = 0;
+        }
+    }
+    ok(releases >= 2, `balls flew (${releases})`);
+    ok(maxRun <= 5,
+        `longest windup run ${maxRun} ticks - one sequence per ball`);
+});
+
+test('a counterpunch answers even inside the throw cooldown', () => {
+    // The hit lands while the victim's own cooldown from his
+    // last release still runs; the punch must not mime - it
+    // zeroes the cooldown and answers with a real ball.
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(800)));
+    let released = false;
+    for (let i = 0; i < 40 && !released; i++) {
+        const s = g.step(125, duelWorld(peerAt(800)));
+        released = s.throwMass > 0;
+    }
+    ok(released, 'his own first ball flew');
+    ok(g._throwCooldownMs > 0, 'cooldown running after the release');
+    g.hitBy(600); // a ball to the face mid-cooldown
+    let answered = -1;
+    for (let i = 0; i < 12 && answered < 0; i++) {
+        const s = g.step(125, duelWorld(peerAt(800)));
+        if (s.throwMass > 0 && g._duelThrowsUsed === 2)
+            answered = i;
+    }
+    ok(answered >= 0,
+        `the punch answered within its loop (tick ${answered})`);
 });

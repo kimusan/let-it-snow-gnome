@@ -138,21 +138,28 @@ duel retargets, which reads as the scrap naturally shifting):
 - **seek**: peer beyond `THROW_RANGE_PX` (always same surface — see
   the peer view contract) — walk toward the peer's x (existing
   `_walk` machinery; the spot tracks the peer each tick).
-- **exchange**: peer within range — stop, face the peer
-  (`Math.sign(peer.x - x)`), act `snowball-throw` with a per-duel
-  budget (see accounting below) and a throw cooldown of 1.5–2.5 s
-  between own releases (random-spread, so the two sides desync and
-  the exchange feels messy). Minimum separation
+- **exchange**: peer within range — face the peer
+  (`Math.sign(peer.x - x)`), one windup per ball: the throw row
+  shows only when a release is armed (per-duel budget below, own
+  throw cooldown of 1.5–2.5 s expired — never a mime windup,
+  live-round ruling), starting on a fresh loop so the full
+  pick-up-and-throw sequence reads. Between own throws he paces:
+  a short shuffle walk (20–70 px strides, facing the peer,
+  clamped to the fighting band). Minimum separation
   (`DUEL_MIN_GAP_PX`, 150 px): closer than that the fighter
   backpedals — walk row, facing the peer — until the gap opens, so
   no ball leaves an overlapped hand; pinned against a surface edge
-  with nowhere to back up, he holds his ground and throws. Hits
+  with nowhere to back up, he holds his ground and throws. A
+  counterpunch zeroes the throw cooldown when it arms — the hit
+  usually lands inside the victim's own cooldown, and the punch
+  must answer with a real ball, not a mime. Hits
   land as today: hit-face row, then
   the victim resumes the exchange via the existing retaliation path
   (a reeling peer stays a legal target — he is visibly mid-reaction,
   and the row lasts only ~500 ms).
 - **disperse**: triggered when a side's duel budget is spent, the
-  exchange has run 12 s, or the peer view went null and STAYED null
+  exchange has run 16 s (a backstop — the budget normally ends the
+  episode first), or the peer view went null and STAYED null
   for ~1 s (single-tick nulls happen — a hit row, surface churn —
   and must not abort a live duel). Walk to a spot on the far side
   from the peer's last position (`x ± (150–350 px)`, clamped to
@@ -218,7 +225,8 @@ packed dimensions automatically.
 - Brain: eligibility gate; seek walks toward a far same-surface peer;
   cross-surface peer → not a partner even if offered (brain filter,
   plus glue contract: same surface only, syntax-gated); exchange
-  faces the peer, keeps the minimum separation, releases on cadence,
+  faces the peer, keeps the minimum separation, shows one windup
+  per ball (no mime loops, pacing between throws), releases on cadence,
   spends the duel budget,
   retaliations draw from it; a `reeling` peer keeps the duel alive
   and stays aimable; single-tick peer null does not disperse,
