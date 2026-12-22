@@ -43,7 +43,8 @@ jobs:
             --exclude 'tools' \
             --exclude 'gnomes/src' \
             --exclude 'gnomes/profiles' \
-            --exclude 'gnomes/Gnomes.zip'
+            --exclude 'gnomes/Gnomes.zip' \
+            --exclude 'gnomes/packed/*-test*'
           test -f dist/gnomes/packed/gnome1.json
           test -f dist/extension.js
           test -d dist/schemas

@@ -15,7 +15,6 @@ import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
 
 const TICK_MS = 125; // 8 fps
-const JOURNAL_EVERY_MS = 30000;
 // Display sizing: gnome height tracks the feet line's own height,
 // clamped (spec).
 const MIN_H = 30;
@@ -163,9 +162,7 @@ export class GnomeLayer {
         // Synthetic idle clock for always mode (wall-time based);
         // zero whenever the mode is off.
         this._alwaysIdleMs = 0;
-        this._journalAcc = 0;
-        this._journalCostUs = 0;
-        this._journalTicks = 0;
+
         // Last seen dock top edge (global y) and when; see
         // _dockLine.
         this._dockTopY = 0;
@@ -397,7 +394,6 @@ export class GnomeLayer {
 
     _tick(dtMs) {
         const shell = this._shell;
-        const start = GLib.get_monotonic_time();
         if (!this._texOk)
             return; // no personality loaded; enable() logged it
 
@@ -510,18 +506,6 @@ export class GnomeLayer {
         // departures (which is what frees their arrival slot).
         // The director's departures loop above destroys them one
         // tick later; they are invisible in the meantime.
-
-        this._journalAcc += dtMs;
-        this._journalCostUs += GLib.get_monotonic_time() - start;
-        this._journalTicks++;
-        if (this._journalAcc >= JOURNAL_EVERY_MS) {
-            this._journalAcc = 0;
-            const meanMs = this._journalTicks > 0
-                ? this._journalCostUs / this._journalTicks / 1000 : 0;
-            console.log(`[let-it-snow] gnomes: n=${this._gnomes.length} mean=${meanMs.toFixed(3)}ms`);
-            this._journalCostUs = 0;
-            this._journalTicks = 0;
-        }
         // Peaks were read this tick; the next gnome tick starts a
         // fresh peak window.
         this._snapshot?.consumed();

@@ -5,6 +5,7 @@
     "shell-version": [
         "46"
     ],
+    "url": "https://github.com/kimusan/let-it-snow-gnome",
     "settings-schema": "org.gnome.shell.extensions.let-it-snow",
     "version": 1
 }

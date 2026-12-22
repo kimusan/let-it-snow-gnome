@@ -18,8 +18,8 @@ The extension reads gnomes/packed/ only. If art is re-delivered
 into gnomes/src/, re-measure the scales, update SHEET_SCALE, and
 rerun: python3 tools/pack-gnome-sheets.py
 """
-
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -180,6 +180,16 @@ def main():
             assert r["y"] + r["h"] <= y
 
         canvas.save(OUT / f"gnome{p}.png")
+        # Palette-quantize in place: the sheets are large RGBA
+        # canvases a few colors strong, so pngquant cuts ~70% of
+        # the file size with no visible loss. The EGO upload wall
+        # (nginx client_max_body_size 16m) makes this mandatory,
+        # not cosmetic.
+        subprocess.run(
+            ["pngquant", "--strip", "--force",
+             "--output", str(OUT / f"gnome{p}.png"),
+             str(OUT / f"gnome{p}.png")],
+            check=True)
         out = {"canvas": {"w": canvas_w, "h": y},
                "rows": [a for a, _ in rows], "frames": rects}
         (OUT / f"gnome{p}.json").write_text(

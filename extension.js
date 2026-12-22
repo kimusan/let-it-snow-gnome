@@ -145,12 +145,6 @@ export default class LetItSnowExtension extends Extension {
         this._fullscreenPauseMode = initialSnapshot.fullscreenPause;
         this._loggedFirstSample = false;
         this._loggedFirstWindows = false;
-        this._costN = 0;
-        this._costSum = 0;
-        this._costMax = 0;
-        this._simSum = 0;
-        this._renderSum = 0;
-        this._sampleSum = 0;
         // Every settings change reaches the running controller
         // immediately; the watchdog-owned budget key is the only
         // exception (prefs just displays it).
@@ -280,32 +274,6 @@ export default class LetItSnowExtension extends Extension {
             const start = GLib.get_monotonic_time();
             const alive = this._safeTicker.tick(TICK_MS);
             const costMs = (GLib.get_monotonic_time() - start) / 1000;
-            this._costN++;
-            this._costSum += costMs;
-            this._sampleSum += this._lastSampleMs ?? 0;
-            this._simSum += this._controller.lastSimMs;
-            this._renderSum += this._controller.lastRenderMs;
-            if (costMs > this._costMax)
-                this._costMax = costMs;
-            if (this._costN >= 300) {
-                // One line per ~10 s: the real tick-cost evidence for
-                // performance notes and watchdog tuning, split by phase
-                // (window sampling / simulation / rendering).
-                const n = this._costN;
-                console.log(`[let-it-snow] perf: ${n} ticks ` +
-                    `mean=${(this._costSum / n).toFixed(2)}ms ` +
-                    `max=${this._costMax.toFixed(2)}ms ` +
-                    `sample=${(this._sampleSum / n).toFixed(2)} ` +
-                    `sim=${(this._simSum / n).toFixed(2)} ` +
-                    `render=${(this._renderSum / n).toFixed(2)} ` +
-                    `budget=${this._appliedBudget}`);
-                this._costN = 0;
-                this._costSum = 0;
-                this._costMax = 0;
-                this._simSum = 0;
-                this._renderSum = 0;
-                this._sampleSum = 0;
-            }
             const newBudget = this._budgetController.reportCost(costMs);
             if (newBudget !== this._appliedBudget) {
                 this._appliedBudget = newBudget;
