@@ -2085,3 +2085,16 @@ test('a parachute arrival lands on the pile, not the base', () => {
     equal(s.y, 560 - ground.heightAt(400),
         `feet snapped to the pile top (y=${s.y})`);
 });
+
+test('a cross-surface peer is never a duel partner', () => {
+    // User ruling: balls do not fly through windows - a window
+    // gnome only fights gnomes on the same window.
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    const cross = { x: 800, y: -300, destX: 800,
+        sameSurface: false, reeling: false };
+    for (let i = 0; i < 4; i++)
+        g.step(125, duelWorld(cross));
+    equal(g._duelPhase, 0, 'no duels across surfaces');
+});

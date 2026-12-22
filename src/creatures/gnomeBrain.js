@@ -446,12 +446,15 @@ export class Gnome {
     _updateDuel(dtMs, world, boundary) {
         if (this._reseekCooldownMs > 0)
             this._reseekCooldownMs -= dtMs;
-        const peer = world.peer;
+        // Same-surface only (user ruling): a ball must never fly
+        // through a window at a gnome below it. The glue never
+        // offers a cross-surface peer, but the brain does not
+        // trust the glue - one reads as no peer at all.
+        const rawPeer = world.peer;
+        const peer = rawPeer && rawPeer.sameSurface ? rawPeer : null;
         if (this._duelPhase === 0) {
             // Entry: all gates must hold, on a frame boundary so
-            // the sprite row switch is clean. An out-of-range
-            // cross-surface peer violates the glue contract
-            // (never offered); treat it as no peer. The re-seek
+            // the sprite row switch is clean. The re-seek
             // cooldown blocks entry - without it a fresh exchange
             // chains the moment any open peer is offered, and
             // openToDuel would contradict the phase (review).
@@ -459,9 +462,6 @@ export class Gnome {
                 this._reseekCooldownMs > 0 ||
                 !world.snowing || !this._groundHasSnow() ||
                 !this._hasAction(ACTIONS.indexOf('snowball-throw')))
-                return;
-            if (Math.abs(peer.x - this._x) > THROW_RANGE_PX &&
-                !peer.sameSurface)
                 return;
             this._duelThrowsLeft = DUEL_BUDGET;
             this._duelThrowsUsed = 0;
@@ -539,11 +539,10 @@ export class Gnome {
                     this._startDisperse();
                 } else if (Math.abs(peer.x - this._x) >
                     THROW_RANGE_PX) {
-                    // Range wobble: walk after a same-surface peer;
-                    // a cross-surface one stops being offered, and
-                    // the sustained-null rule disperses.
-                    if (peer.sameSurface)
-                        this._enterSeek(peer);
+                    // Range wobble: walk after him again. The
+                    // peer filter above guarantees same-surface,
+                    // so this can only be a same-surface drift.
+                    this._enterSeek(peer);
                 }
             } else {
                 this._peerNullMs += dtMs;

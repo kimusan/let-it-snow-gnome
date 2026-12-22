@@ -9,7 +9,7 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding,
-    landingWeight, THROW_RANGE_PX }
+    landingWeight }
     from './gnomeBrain.js';
 import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
@@ -910,6 +910,10 @@ export class GnomeLayer {
             if (b._state === 'parachuting' || b._state === 'falling' ||
                 b._hanging)
                 continue;
+            // Same-surface only (user ruling): a whim ball must
+            // not fly through a window at a gnome below it.
+            if (g.id !== thrower.id)
+                continue;
             const t = this._targetPool[n++];
             // The brain speaks thrower-surface-local x and
             // monitor-local y; destX leads a walker to where he is
@@ -928,11 +932,12 @@ export class GnomeLayer {
     /** The nearest duel-ready peer for one gnome's step, in HIS
      * surface-local frame - or null. Only a grounded, snow-supplied
      * gnome with throw art gets a view at all, and only grounded,
-     * open, snow-supplied, reachable peers are candidates: every
-     * offered duel is mutual, nobody stands frozen staring at an
-     * out-of-range cross-surface gnome, and a dispersing or
-     * cooling-down gnome is skipped for the next-nearest. Reused
-     * object, like _targets - never retained. */
+     * open, snow-supplied peers on the SAME surface are candidates
+     * (user ruling: a ball must never fly through a window): every
+     * offered duel is mutual, nobody stands frozen staring at a
+     * gnome he cannot reach, and a dispersing or cooling-down
+     * gnome is skipped for the next-nearest. Reused object, like
+     * _targets - never retained. */
     _peerFor(g) {
         const brain = g.brain;
         if (brain._state !== 'entering' && brain._state !== 'acting' &&
@@ -958,19 +963,20 @@ export class GnomeLayer {
             if (!ob._groundHasSnow() ||
                 !this._hasThrowArt(ob.personality))
                 continue;
-            // Monitor-frame distance decides reachability; the
+            // Same-surface only (user ruling): duels never reach
+            // across surfaces - the ball would have to fly
+            // through the window at a gnome below it. The
             // reported x is the viewer's surface-local frame.
+            if (o.id !== g.id)
+                continue;
             const dx = (o.originX + o.state.x) -
                 (g.originX + g.state.x);
-            const sameSurface = o.id === g.id;
-            if (!sameSurface && Math.abs(dx) > THROW_RANGE_PX)
-                continue;
             if (Math.abs(dx) < bestD) {
                 bestD = Math.abs(dx);
                 peer.x = o.originX + o.state.x - g.originX;
                 peer.y = o.state.y;
                 peer.destX = o.originX + ob.destinationX() - g.originX;
-                peer.sameSurface = sameSurface;
+                peer.sameSurface = true;
                 peer.reeling = !!ob._hitActive;
                 found = true;
             }

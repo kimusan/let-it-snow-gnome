@@ -116,11 +116,11 @@ snowy ground, the layer supplies `world.peer` (reused object, like
 mutual; a dry-ground or artless gnome is never a sitting duck),
 **open to a duel** (the brain exposes a cheap `openToDuel()` getter,
 false while that gnome is dispersing or in re-seek cooldown; the glue
-skips such gnomes and offers the next-nearest), and **reachable**
-(same surface — any distance, seek walks there — or within
-`THROW_RANGE_PX` on any surface — stand-and-throw; an out-of-range
-cross-surface peer is not offered at all, so nobody stands frozen
-waiting). Hit-active peers ARE offered, flagged `reeling: true` — a
+skips such gnomes and offers the next-nearest), and **on the same
+surface** (user ruling from the live round: a ball must never fly
+through a window at a gnome below it — cross-surface peers are not
+offered at all, and the brain filters one out even if offered, so
+nobody stands frozen waiting). Hit-active peers ARE offered, flagged `reeling: true` — a
 connected ball must not end the duel it decided (builder check: the
 original filter made every duel self-destruct on its first hit).
 Fields: {x (own-surface-local), y (monitor-local, feet), destX,
@@ -135,10 +135,9 @@ everything: the duel replaces shovel/stroll picks.
 brain does not lock peer identity — if the nearest peer changes, the
 duel retargets, which reads as the scrap naturally shifting):
 
-- **seek**: peer beyond `THROW_RANGE_PX` and `sameSurface` — walk
-  toward the peer's x (existing `_walk` machinery; the spot tracks
-  the peer each tick). Different surface in range: skip straight to
-  the exchange (positions are fixed by the surfaces anyway).
+- **seek**: peer beyond `THROW_RANGE_PX` (always same surface — see
+  the peer view contract) — walk toward the peer's x (existing
+  `_walk` machinery; the spot tracks the peer each tick).
 - **exchange**: peer within range — stop, face the peer
   (`Math.sign(peer.x - x)`), act `snowball-throw` with a per-duel
   budget (see accounting below) and a throw cooldown of 1.5–2.5 s
@@ -211,10 +210,9 @@ packed dimensions automatically.
 
 ### 5. Tests
 
-- Brain: eligibility gate; seek walks toward a far same-surface peer
-  and skips straight to exchange for an in-range cross-surface peer;
-  out-of-range cross-surface peer → never offered (glue contract,
-  syntax-gated; brain side: null peer → today's behavior); exchange
+- Brain: eligibility gate; seek walks toward a far same-surface peer;
+  cross-surface peer → not a partner even if offered (brain filter,
+  plus glue contract: same surface only, syntax-gated); exchange
   faces the peer, releases on cadence, spends the duel budget,
   retaliations draw from it; a `reeling` peer keeps the duel alive
   and stays aimable; single-tick peer null does not disperse,
