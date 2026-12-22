@@ -1,5 +1,5 @@
 import { test, equal, ok } from './harness.js';
-import { Gnome, GnomeDirector, ACTIONS, makePeakTracker, pickLanding, landingWeight } from '../src/creatures/gnomeBrain.js';
+import { Gnome, GnomeDirector, ACTIONS, makePeakTracker, pickLanding, landingWeight, pooledTarget } from '../src/creatures/gnomeBrain.js';
 import { DepthProfile } from '../src/weather/accumulation.js';
 
 // Deterministic sequential random for tests.
@@ -2190,4 +2190,25 @@ test('a counterpunch answers even inside the throw cooldown', () => {
     }
     ok(answered >= 0,
         `the punch answered within its loop (tick ${answered})`);
+});
+
+test('pooledTarget grows a reused-object pool instead of indexing past it', () => {
+    // The glue's throw-target pool was hard-sized for the old
+    // max-concurrent of 3; the knob reaches 5, so a 4th
+    // same-surface target hit pool[3] === undefined and threw
+    // inside the tick until the watchdog self-disabled the whole
+    // gnome layer (live-round v1.4: every gnome vanished at
+    // once). Pools must grow on demand, bounded by maxConcurrent.
+    const pool = [{ x: 1, y: 1, destX: 1 }, { x: 2, y: 2, destX: 2 }];
+    equal(pooledTarget(pool, 0).x, 1, 'existing entry returned as-is');
+    equal(pooledTarget(pool, 1).destX, 2, 'second entry returned as-is');
+    const grown = pooledTarget(pool, 2);
+    ok(grown !== undefined, 'index past the end no longer crashes');
+    equal(grown.x, 0, 'grown entry starts zeroed');
+    equal(pool.length, 3, 'pool now holds the grown entry');
+    grown.x = 7;
+    equal(pooledTarget(pool, 2).x, 7, 'growth is sticky - objects are reused');
+    equal(pooledTarget(pool, 7).destX, 0, 'arbitrary growth works');
+    equal(pool.length, 8, 'pool grew to the requested index');
+    equal(pool[3].x, 0, 'intermediate holes are usable objects');
 });

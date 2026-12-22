@@ -9,7 +9,7 @@ import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding,
-    landingWeight }
+    landingWeight, pooledTarget }
     from './gnomeBrain.js';
 import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
@@ -151,6 +151,9 @@ export class GnomeLayer {
         this._ballTex = null;
         this._ballActors = [];
         this._targets = [];
+        // Seeded for the default 3 gnomes; pooledTarget grows it
+        // when the max-concurrent knob allows more same-surface
+        // targets than that (the v1.4 live-round crash).
         this._targetPool = [{ x: 0, y: 0, destX: 0 },
             { x: 0, y: 0, destX: 0 }, { x: 0, y: 0, destX: 0 }];
         // v1.4 duels: the nearest duel-ready peer for one gnome's
@@ -878,7 +881,8 @@ export class GnomeLayer {
     /** Throw targets for one gnome's step, in HIS surface-local
      * frame - or null. Only a gnome currently acting a throw needs
      * them; everyone else steps without the field. Reused target
-     * objects (max 3 concurrent gnomes, one is the thrower). */
+     * objects; the pool grows on demand (pooledTarget) so any
+     * max-concurrent setting is safe. */
     _targetsFor(thrower) {
         const brain = thrower.brain;
         if (brain._state !== 'acting' ||
@@ -898,7 +902,7 @@ export class GnomeLayer {
             // not fly through a window at a gnome below it.
             if (g.id !== thrower.id)
                 continue;
-            const t = this._targetPool[n++];
+            const t = pooledTarget(this._targetPool, n++);
             // The brain speaks thrower-surface-local x and
             // monitor-local y; destX leads a walker to where he is
             // heading. The aim point is the head (0.7 of the sprite

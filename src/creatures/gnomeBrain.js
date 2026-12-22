@@ -202,6 +202,27 @@ export function landingWeight(snow) {
         : 1;
 }
 
+/**
+ * The `i`-th object of a reused-object pool, growing the pool on
+ * demand. The glue's throw-target pool was hard-sized for the old
+ * max-concurrent of 3; the knob now reaches 5, so a 4th
+ * same-surface target indexed past the array, threw inside the
+ * tick, and the watchdog self-disabled the whole gnome layer
+ * (live-round v1.4: every gnome vanished at once). Growth is
+ * sticky and bounded by the number of concurrent gnomes.
+ */
+export function pooledTarget(pool, i) {
+    let t = pool[i];
+    if (t === undefined) {
+        // Dense growth: fill every hole up to i so the pool is
+        // always safe to index anywhere below its length.
+        for (let j = pool.length; j <= i; j++)
+            pool[j] = { x: 0, y: 0, destX: 0 };
+        t = pool[i];
+    }
+    return t;
+}
+
 export class Gnome {
     constructor({ personality, random, startX, facing, panelWidth,
         ground, landingY = 0, speedPxPerSec,
