@@ -181,12 +181,16 @@ def main():
 
         canvas.save(OUT / f"gnome{p}.png")
         # Palette-quantize in place: the sheets are large RGBA
-        # canvases a few colors strong, so pngquant cuts ~70% of
-        # the file size with no visible loss. The EGO upload wall
-        # (nginx client_max_body_size 16m) makes this mandatory,
-        # not cosmetic.
+        # canvases a few colors strong, so pngquant cuts ~87% of
+        # the file size with no visible loss (the runtime loads
+        # at ~25% scale, bilinear - the dither noise that keeps
+        # 32 colors smooth survives that as gradients). EGO sums
+        # the zip's extracted file sizes and rejects over 5MB, so
+        # this is mandatory, not cosmetic. Keep the FS dither:
+        # no-dither banding partially survives the downscale and
+        # compresses barely better than banded artifacts.
         subprocess.run(
-            ["pngquant", "--strip", "--force",
+            ["pngquant", "32", "--strip", "--force",
              "--output", str(OUT / f"gnome{p}.png"),
              str(OUT / f"gnome{p}.png")],
             check=True)
