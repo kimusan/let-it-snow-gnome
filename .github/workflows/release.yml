@@ -69,5 +69,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The release note is the annotated tag's message
+          # (subject -> title, body -> notes), written at tag
+          # time; see docs/superpowers/notes/release.md.
           gh release create "$GITHUB_REF_NAME" ./package/*.zip \
-            --title "$GITHUB_REF_NAME" --generate-notes
+            --title "$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")" \
+            --notes "$(git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME")"

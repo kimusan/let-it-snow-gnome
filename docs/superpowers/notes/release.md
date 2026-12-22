@@ -19,9 +19,11 @@ and attaches the zip to a GitHub Release.
      the About dialog shows (matches the tag, e.g. `v1.5` ->
      `'1.5'`).
 3. Commit the bump, e.g. `chore: bump extension version to 2`.
-4. Tag and push:
+4. Tag and push - the tag annotation IS the release note: the
+   subject becomes the release title, the body the release
+   notes. Use an annotated tag with a message worth reading.
    ```bash
-   git tag vX.Y
+   git tag -a vX.Y -m "Release title" -m "The release note body..."
    git push origin main vX.Y
    ```
 5. Watch the Actions run; the Release and the EGO upload are both
