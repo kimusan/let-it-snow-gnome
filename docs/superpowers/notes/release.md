@@ -31,6 +31,15 @@ and attaches the zip to a GitHub Release.
 
 ## Notes
 
+- FIRST RELEASE ONLY: the extension must be registered on
+  extensions.gnome.org before the workflow's upload works - the
+  upload API only adds versions to an existing extension, and an
+  unregistered UUID answers Bad Request (the v1.4 finding).
+  Register it once by uploading the zip through the website form
+  (https://extensions.gnome.org/upload/): log in, accept the
+  Developer Agreement, choose a license. That first web upload IS
+  the release for that version; the workflow takes over from the
+  next version on.
 - The EGO upload needs the extension registered at
   extensions.gnome.org under the same UUID
   (`let-it-snow@kim.schulz.dk`) and the Developer Agreement

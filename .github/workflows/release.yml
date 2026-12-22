@@ -48,19 +48,29 @@ jobs:
           test -f dist/extension.js
           test -d dist/schemas
 
-      # Fresh compiled schemas inside the package (the committed
-      # file is for the live symlink; the zip gets its own).
+      # Fresh compiled schemas: used when installing dist/
+      # directly. The zip itself ships only the .xml - pack's
+      # schema handling drops the compiled file, and
+      # gnome-extensions install compiles on the user's machine.
       - name: Compile schemas
         run: glib-compile-schemas dist/schemas/
 
       # Third-party action (uncertified), pinned to a tag: it
       # builds the .shell-extension.zip (EGO's exact layout) and
       # uploads to extensions.gnome.org.
+      # gnome-extensions pack includes only its default file set
+      # (metadata.json, extension.js, prefs.js, schemas); every
+      # other runtime path must be passed as an extra source or
+      # it silently drops out of the zip (caught at the v1.4
+      # release: the first zip had no src/ and no gnomes/).
       - name: Package and upload
         uses: murar8/gnome-extensions-action@0.1.1
         with:
           source-dir: ./dist
           output-dir: ./package
+          extra-source: |
+            ./dist/src
+            ./dist/gnomes
           username: ${{ secrets.GNOME_USERNAME }}
           password: ${{ secrets.GNOME_PASSWORD }}
           accept-tos: true
