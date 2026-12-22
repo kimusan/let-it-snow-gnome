@@ -6,6 +6,11 @@ import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/
 import { geocodeCity } from './src/liveWeather.js';
 import { statusRowText } from './src/weather/display.js';
 
+const REPO_URL = 'https://github.com/kimusan/let-it-snow-gnome';
+const GNOME_BLURB = 'Watched over by a crew of weather gnomes ' +
+    'that shovel snow, hang on to shaken windows, and ' +
+    'start snowball fights.';
+
 export default class LetItSnowPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
@@ -231,6 +236,38 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
             'Particle budget',
             'Maximum flakes on screen; used as-is when automatic performance is off',
             50, 8000, 50, 'flakes'));
+
+        // --- About ---
+        const aboutGroup = new Adw.PreferencesGroup({ title: 'About' });
+        page.add(aboutGroup);
+        aboutGroup.add(this._aboutRow(window));
+    }
+
+    /** The About row: presents the standard libadwaita about
+     * window. Name, version and description come live from
+     * metadata, so a release bump updates them automatically. */
+    _aboutRow(window) {
+        const meta = this.metadata;
+        const row = new Adw.ActionRow({
+            title: 'About Let It Snow',
+            subtitle: `Version ${meta.version}`,
+        });
+        row.add_suffix(new Gtk.Image({ icon_name: 'go-next-symbolic' }));
+        row.activatable = true;
+        row.connect('activated', () => {
+            const about = new Adw.AboutWindow({
+                transient_for: window,
+                application_name: 'Let It Snow',
+                application_icon: 'weather-snow-symbolic',
+                version: String(meta.version),
+                comments: `${meta.description} ${GNOME_BLURB}`,
+                website: REPO_URL,
+                issue_url: `${REPO_URL}/issues`,
+                developers: ['Kim Schulz'],
+            });
+            about.present();
+        });
+        return row;
     }
 
     _switchRow(settings, key, title, subtitle) {
