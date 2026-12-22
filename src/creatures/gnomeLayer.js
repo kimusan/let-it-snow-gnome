@@ -8,8 +8,10 @@ import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding }
+import { Gnome, GnomeDirector, ACTIONS, MARGIN, pickLanding,
+    landingWeight }
     from './gnomeBrain.js';
+import { BallSim, hitHead } from './snowball.js';
 import { SafeTicker } from '../watchdog.js';
 
 const TICK_MS = 125; // 8 fps
@@ -47,6 +49,23 @@ const PERSONALITY_SCALE = [1, 1, 1, 1, 0.7, 0.7];
 const TOSS_FLAKES = 3;
 const TOSS_VX = [40, 100];
 const TOSS_VY = [-200, -80];
+// Snowballs: pooled actors (one per sim slot, created on first
+// use), white circle art, head-hit geometry. All ball coordinates
+// are monitor-local, like the gnome actors' coordinate space.
+const BALL_MAX = 3;
+const BALL_R = 5; // visual radius, px
+const BALL_HEAD_R = 25; // hit radius against a head
+const BALL_HEAD_H = 0.7; // head height as a share of the sprite
+const THROW_HAND_H = 40; // release height above the feet (brain)
+const SPLAT_FLAKES = 3;
+const SPLAT_VX = 30;
+const SPLAT_VY = [40, 120];
+// Packed art (tools/pack-gnome-sheets.py): one PNG+JSON per
+// personality in gnomes/packed/, action rows in ACTIONS order.
+// Uniform character scale is baked at build time - the row list
+// in the JSON is the only per-personality art knowledge here.
+const PACKED_DIR = ['gnomes', 'packed'];
+
 // Random source: gjs global; the brains stay deterministic under
 // the injected test random.
 const _MathRandom = {
@@ -82,9 +101,35 @@ function premultiplyCopy(srcPixbuf, sx, sy, sw, sh, scale) {
     return { image, w: dw, h: dh };
 }
 
+function makeBallTexture(r, texScale = 1) {
+    // A white circle, premultiplied, built once and shared by all
+    // ball actors. Rendered at texScale density; the actor stays
+    // logical-sized and the content scales down crisp on hidpi.
+    const rp = r * texScale;
+    const d = rp * 2;
+    const px = new Uint8Array(d * d * 4);
+    for (let y = 0; y < d; y++) {
+        for (let x = 0; x < d; x++) {
+            const dx = x - rp + 0.5;
+            const dy = y - rp + 0.5;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            const a = dist <= rp - 1 ? 255
+                : dist <= rp ? Math.round(255 * (rp - dist)) : 0;
+            const i = (y * d + x) * 4;
+            px[i] = a;
+            px[i + 1] = a;
+            px[i + 2] = a;
+            px[i + 3] = a;
+        }
+    }
+    const image = new Clutter.Image();
+    image.set_data(px, Cogl.PixelFormat.RGBA_8888_PRE, d, d, d * 4);
+    return image;
+}
+
 export class GnomeLayer {
     constructor({ stage, monitor, worldProvider, shellProxy, dir,
-        snapshot, spawnFlake = null }) {
+        snapshot, spawnFlake = null, gnomeParams = null }) {
         this._stage = stage;
         this._monitor = monitor; // primary monitor index
         this._worldProvider = worldProvider;
@@ -92,12 +137,32 @@ export class GnomeLayer {
         this._dir = dir; // extension dir containing gnomes/
         this._snapshot = snapshot; // surface/velocity cache (may be null in tests)
         this._spawnFlake = spawnFlake; // (x, y, vx, vy) global coords
+        // () => { firstArrivalMs, arrivalStepMs, maxConcurrent,
+        // sizePercent } - live settings, read each tick.
+        this._gnomeParams = gnomeParams;
         this._random = _MathRandom;
         this._director = new GnomeDirector({ random: this._random });
         this._gnomes = []; // { brain, actor, id, ground, originX, landingY, lastW }
-        this._textures = null; // [personality][action][frame] -> {image,w,h}
+        this._textures = null; // [personality][action][frame] -> {image,w,h} (logical dims)
+        this._texScale = 1; // texture pixel density vs logical size
+        // Snowballs: pooled sim, shared circle texture, lazily
+        // created actors (tracked for teardown), reused target
+        // objects for the brain's aim (no per-tick allocation).
+        this._ballSim = null;
+        this._ballTex = null;
+        this._ballActors = [];
+        this._targets = [];
+        this._targetPool = [{ x: 0, y: 0, destX: 0 },
+            { x: 0, y: 0, destX: 0 }, { x: 0, y: 0, destX: 0 }];
+        // v1.4 duels: the nearest duel-ready peer for one gnome's
+        // step, same reused-object lifetime as _targets.
+        this._peer = { x: 0, y: 0, destX: 0, sameSurface: false,
+            reeling: false };
         this._timer = 0;
         this._ticker = null;
+        // Synthetic idle clock for always mode (wall-time based);
+        // zero whenever the mode is off.
+        this._alwaysIdleMs = 0;
         this._journalAcc = 0;
         this._journalCostUs = 0;
         this._journalTicks = 0;
@@ -114,10 +179,13 @@ export class GnomeLayer {
 
     enable() {
         this.disable();
+        this._texScale = this._maxMonitorScale();
         this._textures = this._loadTextures();
         // Any personality loadable at all? (Per-personality
         // degradation: partial loads keep the feature alive.)
         this._texOk = this._textures.some(t => t !== null);
+        this._ballSim = new BallSim({ max: BALL_MAX });
+        this._ballTex = makeBallTexture(BALL_R, this._texScale);
         this._ticker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => {
@@ -125,6 +193,10 @@ export class GnomeLayer {
                 for (const g of this._gnomes)
                     g.actor.destroy();
                 this._gnomes.length = 0;
+                // The timer is gone, so flights would freeze
+                // mid-air forever: tear the balls down too (review
+                // I4 - the fourth teardown path).
+                this._teardownBalls();
                 this._timer = 0;
             },
         });
@@ -147,8 +219,55 @@ export class GnomeLayer {
             }
         }
         this._gnomes.length = 0;
+        this._teardownBalls();
+        this._ballSim = null;
+        this._ballTex = null;
         this._ticker = null;
         this._textures = null;
+    }
+
+    /** Rebuild textures in place after a size or scale change:
+     * present gnomes resize on their next frame instead of being
+     * destroyed (a settings change is a rare event, off the tick
+     * path). No-op while disabled - enable() builds from scratch. */
+    reloadArt() {
+        if (!this._textures)
+            return;
+        try {
+            this._texScale = this._maxMonitorScale();
+            const textures = this._loadTextures();
+            this._ballTex = makeBallTexture(BALL_R, this._texScale);
+            this._textures = textures;
+            this._texOk = textures.some(t => t !== null);
+            // A reload that loses every personality would leave
+            // actors frozen mid-screen (_tick early-returns when
+            // texOk is false): cull for consistency instead.
+            if (!this._texOk)
+                this._cullAll();
+        } catch (e) {
+            console.warn(`[let-it-snow] gnomes: art reload failed: ${e.message}`);
+        }
+    }
+
+    /** Largest monitor scale factor: textures load at logical
+     * size times this so a hidpi compositor upscale becomes a
+     * load-time downscale (crisp). Any surprise falls back to 1. */
+    _maxMonitorScale() {
+        try {
+            const monitors = this._shell.layoutManager?.monitors;
+            let s = 1;
+            if (monitors) {
+                for (const m of monitors) {
+                    const f = m.get_scale_factor
+                        ? m.get_scale_factor() : 1;
+                    if (f > s)
+                        s = f;
+                }
+            }
+            return s;
+        } catch (e) {
+            return 1;
+        }
     }
 
     _loadTextures() {
@@ -156,6 +275,7 @@ export class GnomeLayer {
         // sheet must not kill the whole feature - the director's
         // arrivals for that personality are dropped instead.
         const textures = [];
+        this._avail = [];
         for (let p = 0; p < PERSONALITY_SCALE.length; p++) {
             try {
                 textures.push(this._loadPersonality(this._dir, p));
@@ -163,71 +283,116 @@ export class GnomeLayer {
                 console.warn(`[let-it-snow] gnomes: gnome${p + 1} ` +
                     `texture load failed: ${e.message}`);
                 textures.push(null);
+                this._avail.push(null);
             }
         }
         return textures;
     }
 
     _loadPersonality(dir, p) {
-        // Two sheets per personality: actions 0-3 (walk, shovel,
-        // umbrella, sleep) are rows of the 4x4 main sheet; actions
-        // 4-5 (parachute, hang-on) are rows 0-1 of the 4x2 -2
-        // sheet. The character is drawn at one scale across both
-        // sheets - a parachute frame is taller only because the
-        // canopy towers over the gnome - so the -2 sheet scales by
-        // the WALK row's height, not each frame's own height:
-        // scaling a 430px parachute frame to the 48px feet line
-        // would shrink the gnome under the canopy to ~60% of his
-        // walking size (live-round finding). The walk reference
-        // keeps him walk-sized everywhere; the canopy just adds
-        // height above.
-        const main = this._openSheet(dir, `gnome${p + 1}`);
-        const extra = this._openSheet(dir, `gnome${p + 1}-2`);
+        // One packed file per personality (built by
+        // tools/pack-gnome-sheets.py from the pristine sheets in
+        // gnomes/src/): the JSON's rows list is the source of
+        // truth for which actions have art - a row the packer
+        // omitted (optional source sheet missing) leaves that
+        // action without textures and the availability mask drops
+        // it, so the feature degrades per action. Main-sheet rows
+        // 0-3 keep v1.3 per-frame scaling (the shipped look:
+        // walk/shovel/umbrella/sleep frames vary a little in
+        // height and are scaled by their own height). EVERYTHING
+        // packed from the auxiliary sheets - parachute and hang-on
+        // included - scales by the walk reference only: a frame
+        // is taller because something towers over the gnome
+        // (canopy, hang-on pose), and scaling a 430px parachute
+        // frame by its own height would shrink the gnome under
+        // the canopy to ~60% of his walking size (the v1.3
+        // shrunken-canopy bug, fixed once by ruling and
+        // regressed once by a wrong plan line - review C1).
+        const packed = this._openPacked(dir, p);
         let walkRefH = 0;
         for (let f = 0; f < 4; f++)
-            walkRefH += main.cfg.frames[f].h;
+            walkRefH += packed.cfg.frames[f].h;
         walkRefH = Math.max(1, walkRefH / 4);
         const feetH = this._feetHeight() * PERSONALITY_SCALE[p];
         const perAction = [];
+        const avail = [];
         for (let a = 0; a < ACTIONS.length; a++) {
-            const src = a < 4 ? main : extra;
-            const row = a < 4 ? a : a - 4;
+            const r = packed.cfg.rows.indexOf(a);
+            if (r < 0) {
+                perAction.push(null);
+                continue;
+            }
             const frames = [];
             for (let f = 0; f < 4; f++) {
-                const fr = src.cfg.frames[row * 4 + f];
-                // Downscale at load: 144 full-res textures (six
-                // personalities) would cost ~56MB GPU.
-                const refH = a < 4 ? fr.h : walkRefH;
-                frames.push(premultiplyCopy(src.img, fr.x, fr.y, fr.w, fr.h,
-                    Math.min(1, feetH / refH)));
+                const fr = packed.cfg.frames[r * 4 + f];
+                if (!fr)
+                    break; // truncated pack: degrade this action
+                // Downscale at load: full-res textures across six
+                // personalities would cost tens of MB of GPU
+                // memory. texScale loads hidpi density; the stored
+                // w/h stay LOGICAL so actor sizing and the ball
+                // head geometry are untouched - at scale 1 the
+                // values are byte-identical to the old path.
+                const refH = a <= 3 ? fr.h : walkRefH;
+                const tex = premultiplyCopy(packed.img, fr.x, fr.y,
+                    fr.w, fr.h,
+                    Math.min(1, feetH / refH) * this._texScale);
+                if (this._texScale > 1) {
+                    tex.w = Math.max(1,
+                        Math.round(tex.w / this._texScale));
+                    tex.h = Math.max(1,
+                        Math.round(tex.h / this._texScale));
+                }
+                frames.push(tex);
             }
-            perAction.push(frames);
+            if (frames.length === 4) {
+                perAction.push(frames);
+                avail.push(a);
+            } else {
+                perAction.push(null);
+            }
         }
+        // Side table for _spawnArrival: which actions this
+        // personality actually has textures for. The brain
+        // intersects it with its per-personality rules.
+        this._avail[p] = avail;
         return perAction;
     }
 
-    _openSheet(dir, name) {
-        const img = GdkPixbuf.Pixbuf.new_from_file(
-            GLib.build_filenamev([dir, 'gnomes', `${name}.png`]));
-        const cfg = JSON.parse(GLib.file_get_contents(GLib.build_filenamev(
-            [dir, 'gnomes', `${name}.json`]))[1]);
+    _openPacked(dir, p) {
+        const base = GLib.build_filenamev(
+            [dir, ...PACKED_DIR, `gnome${p + 1}`]);
+        const img = GdkPixbuf.Pixbuf.new_from_file(`${base}.png`);
+        // TextDecoder, not JSON.parse-on-bytes: the byte array's
+        // implicit toString is a GJS extension, not portable JS.
+        const bytes = GLib.file_get_contents(`${base}.json`)[1];
+        const cfg = JSON.parse(new TextDecoder().decode(bytes));
         return { img, cfg };
     }
 
     _feetHeight() {
         // Preferred: the dock's own height (gnomes as tall as the
         // bar). Fallback: the standard Ubuntu bottom bar.
+        let h = FEET_FALLBACK_H;
         try {
             const dash = this._shell.overview.dash;
             if (dash && dash.get_stage()) {
-                const [, h] = dash.get_transformed_size();
-                if (h > 0)
-                    return Math.max(MIN_H, Math.min(MAX_H, h));
+                const [, dh] = dash.get_transformed_size();
+                if (dh > 0)
+                    h = dh;
             }
         } catch (e) {
             // no dash reachable
         }
-        return FEET_FALLBACK_H;
+        h = Math.max(MIN_H, Math.min(MAX_H, h));
+        const size = this._gnomeParams
+            ? this._gnomeParams().sizePercent : 100;
+        if (size === 100)
+            return h; // byte-identical to the pre-knob path
+        // The size knob (50-200% of the derived height), clamped
+        // to sane absolute bounds so 200% of the tallest dock
+        // does not produce a giant.
+        return Math.max(24, Math.min(140, Math.round(h * size / 100)));
     }
 
     _tick(dtMs) {
@@ -236,9 +401,20 @@ export class GnomeLayer {
         if (!this._texOk)
             return; // no personality loaded; enable() logged it
 
-        const idleMs = shell.idleMonitor.get_idletime();
         const overview = shell.overview.visible;
         const world = this._worldProvider();
+        // Always mode: the brain's arrival gate reads idleMs, but
+        // real idle time would still require 30s of doing nothing
+        // - defeating the mode's promise. Feed a synthetic clock
+        // grown by wall time instead; it resets the moment the
+        // mode is off, restoring the real idle semantics.
+        let idleMs = shell.idleMonitor.get_idletime();
+        if (world.always) {
+            this._alwaysIdleMs += dtMs;
+            idleMs = this._alwaysIdleMs;
+        } else {
+            this._alwaysIdleMs = 0;
+        }
 
         if (!world.creaturesEnabled || !world.masterEnabled) {
             // Gone for good: destroy everything now (the brains
@@ -259,6 +435,8 @@ export class GnomeLayer {
             // layer must not re-anchor anyone to them (review I2).
             for (const g of this._gnomes)
                 g.actor.hide();
+            for (const a of this._ballActors)
+                if (a) a.hide();
             this._snapshot?.consumed();
             return;
         }
@@ -270,6 +448,15 @@ export class GnomeLayer {
         const monY = m ? m.y : 0;
         const monW = m ? m.width : 1920;
         const monH = m ? m.height : 1080;
+
+        // Live settings: cadence/cap changes apply on this very
+        // tick (plain field writes, nothing allocated).
+        if (this._gnomeParams) {
+            const params = this._gnomeParams();
+            this._director.firstArrivalMs = params.firstArrivalMs;
+            this._director.arrivalStepMs = params.arrivalStepMs;
+            this._director.maxConcurrent = params.maxConcurrent;
+        }
 
         const result = this._director.update(dtMs, {
             idleMs,
@@ -297,16 +484,27 @@ export class GnomeLayer {
             this._resolveGround(g, alive, monX, monY, monW);
             // One shared world object: surfaceVelocity is the only
             // per-gnome field, set just before the step that reads
-            // it (no allocations on the tick path).
+            // it (no allocations on the tick path). v1.4: targets
+            // follows the same lifetime - built per thrower, cleared
+            // right after, so a stale list never reaches another
+            // gnome's step.
             world.surfaceVelocity = alive && snapshot.velocityOf
                 ? (snapshot.velocityOf(g.id) || 0) : 0;
+            world.targets = this._targetsFor(g);
+            world.peer = this._peerFor(g);
             const state = brain.step(dtMs, world);
+            world.peer = null;
+            world.targets = null;
             if (state.toss > 0 && this._spawnFlake)
                 this._tossFlakes(g, state, monX, monY);
+            if (state.throwMass > 0)
+                this._launchBall(g, state, monX, monY);
             if (brain._state === 'falling')
                 this._resolveFall(g, state, alive, monX, monY, monW, monH);
             this._syncActor(g, state);
         }
+
+        this._stepBalls(dtMs, alive, snapshot, monX, monY, monW, monH);
         // Gone gnomes are NOT culled here: the director must see
         // them in the next update's population to report them as
         // departures (which is what frees their arrival slot).
@@ -403,10 +601,13 @@ export class GnomeLayer {
         return null;
     }
 
-    /** Bare full-width panel ground at the dock's top edge. */
+    /** Bare full-width panel ground at the dock's top edge. It can
+     * neither give snow nor take it: hits on a panel-line gnome
+     * splat as flakes instead of depositing. */
     _panelGround(monW) {
         return {
             kind: 'panel',
+            bare: true,
             width: monW,
             heightAt: () => 0,
             dig: () => 0,
@@ -424,7 +625,10 @@ export class GnomeLayer {
         if (!this._textures[personality])
             return;
         // Snow-biased choice over the landable surfaces (pure
-        // pickLanding; weight = pile mass with a dry-day floor).
+        // pickLanding + landingWeight's damped pile bias: dry
+        // windows still win arrivals). While it snows, a surface
+        // hosting a grounded gnome gets a strong pair-formation
+        // bonus, and the chute aims near him.
         const cands = [];
         for (const s of snapshot.surfaces) {
             if (s.monitor !== this._monitor || !this._landable(s))
@@ -432,9 +636,22 @@ export class GnomeLayer {
             const profile = snapshot.profileFor(s.id);
             if (!profile)
                 continue;
-            const snow = profile.totalSnow();
-            cands.push({ id: s.id, kind: s.kind, x: s.x, y: s.y, w: s.w,
-                profile, weight: Math.max(1, snow) });
+            const cand = { id: s.id, kind: s.kind, x: s.x, y: s.y,
+                w: s.w, profile, weight: landingWeight(profile.totalSnow()) };
+            if (world.snowing) {
+                for (const g of this._gnomes) {
+                    const b = g.brain;
+                    if (g.id !== s.id || !g.state || !g.state.visible)
+                        continue;
+                    if (b._state !== 'entering' && b._state !== 'acting' &&
+                        b._state !== 'stepOff')
+                        continue;
+                    cand.weight += 8;
+                    if (cand.hostX === undefined)
+                        cand.hostX = g.originX + g.state.x - s.x;
+                }
+            }
+            cands.push(cand);
         }
         const cand = pickLanding(cands, this._random);
         if (!cand)
@@ -455,7 +672,11 @@ export class GnomeLayer {
             }
         }
         let dropX;
-        if (maxH < 1)
+        if (cand.hostX !== undefined)
+            // Pair formation: chute in within 200px of the host.
+            dropX = Math.max(lo, Math.min(hi,
+                cand.hostX + (this._random.next() * 2 - 1) * 200));
+        else if (maxH < 1)
             dropX = lo + this._random.next() * (hi - lo);
         else
             dropX = Math.max(lo, Math.min(hi,
@@ -466,7 +687,8 @@ export class GnomeLayer {
             random: this._random, facing,
             airborne: true, dropX, dropFromY: 0,
             landingY: cand.y - monY, ground,
-            speedPxPerSec: SPEED_PX_PER_SEC });
+            speedPxPerSec: SPEED_PX_PER_SEC,
+            actions: this._avail[personality] });
         const actor = new Clutter.Actor({ reactive: false });
         actor.set_content(this._textures[personality][4][0].image);
         actor.set_size(this._textures[personality][4][0].w,
@@ -669,6 +891,289 @@ export class GnomeLayer {
         }
     }
 
+    /** Throw targets for one gnome's step, in HIS surface-local
+     * frame - or null. Only a gnome currently acting a throw needs
+     * them; everyone else steps without the field. Reused target
+     * objects (max 3 concurrent gnomes, one is the thrower). */
+    _targetsFor(thrower) {
+        const brain = thrower.brain;
+        if (brain._state !== 'acting' ||
+            brain._action !== ACTIONS.indexOf('snowball-throw'))
+            return null;
+        const targets = this._targets;
+        targets.length = 0;
+        let n = 0;
+        for (const g of this._gnomes) {
+            if (g === thrower || !g.state || !g.state.visible)
+                continue;
+            const b = g.brain;
+            if (b._state === 'parachuting' || b._state === 'falling' ||
+                b._hanging)
+                continue;
+            // Same-surface only (user ruling): a whim ball must
+            // not fly through a window at a gnome below it.
+            if (g.id !== thrower.id)
+                continue;
+            const t = this._targetPool[n++];
+            // The brain speaks thrower-surface-local x and
+            // monitor-local y; destX leads a walker to where he is
+            // heading. The aim point is the head (0.7 of the sprite
+            // up from the feet), mirroring the hit test exactly -
+            // an arc solved to the feet crosses head height well
+            // short of the victim and never connects (review C1).
+            t.x = g.originX + g.state.x - thrower.originX;
+            t.y = g.state.y - BALL_HEAD_H * g.actorH;
+            t.destX = g.originX + b.destinationX() - thrower.originX;
+            targets.push(t);
+        }
+        return targets.length > 0 ? targets : null;
+    }
+
+    /** The nearest duel-ready peer for one gnome's step, in HIS
+     * surface-local frame - or null. Only a grounded, snow-supplied
+     * gnome with throw art gets a view at all, and only grounded,
+     * open, snow-supplied peers on the SAME surface are candidates
+     * (user ruling: a ball must never fly through a window): every
+     * offered duel is mutual, nobody stands frozen staring at a
+     * gnome he cannot reach, and a dispersing or cooling-down
+     * gnome is skipped for the next-nearest. Reused object, like
+     * _targets - never retained. */
+    _peerFor(g) {
+        const brain = g.brain;
+        if (brain._state !== 'entering' && brain._state !== 'acting' &&
+            brain._state !== 'stepOff')
+            return null;
+        if (brain._hanging || !brain._groundHasSnow())
+            return null;
+        if (!this._hasThrowArt(brain.personality))
+            return null;
+        const peer = this._peer;
+        let bestD = Infinity;
+        let found = false;
+        for (const o of this._gnomes) {
+            if (o === g || !o.state || !o.state.visible)
+                continue;
+            const ob = o.brain;
+            if (ob._state === 'parachuting' || ob._state === 'falling' ||
+                ob._state === 'leaving' || ob._state === 'gone' ||
+                ob._hanging)
+                continue;
+            if (!ob.openToDuel())
+                continue;
+            if (!ob._groundHasSnow() ||
+                !this._hasThrowArt(ob.personality))
+                continue;
+            // Same-surface only (user ruling): duels never reach
+            // across surfaces - the ball would have to fly
+            // through the window at a gnome below it. The
+            // reported x is the viewer's surface-local frame.
+            if (o.id !== g.id)
+                continue;
+            const dx = (o.originX + o.state.x) -
+                (g.originX + g.state.x);
+            if (Math.abs(dx) < bestD) {
+                bestD = Math.abs(dx);
+                peer.x = o.originX + o.state.x - g.originX;
+                peer.y = o.state.y;
+                peer.destX = o.originX + ob.destinationX() - g.originX;
+                peer.sameSurface = true;
+                peer.reeling = !!ob._hitActive;
+                found = true;
+            }
+        }
+        return found ? peer : null;
+    }
+
+    /** Does this personality have packed throw-row textures? */
+    _hasThrowArt(personality) {
+        const avail = this._avail[personality];
+        return avail !== undefined &&
+            avail.includes(ACTIONS.indexOf('snowball-throw'));
+    }
+
+    /** The hand-release became a real ball: monitor-global coords,
+     * velocity as solved. A full pool means the ball never left
+     * his hand - the mass goes straight back on his pile. */
+    _launchBall(g, state, monX, monY) {
+        if (!this._ballSim)
+            return;
+        const gx = monX + g.originX + state.x;
+        const gy = monY + state.y - THROW_HAND_H;
+        const ball = this._ballSim.launch(gx, gy, state.throwVx,
+            state.throwVy, state.throwMass, g);
+        if (!ball) {
+            g.ground.addSnow(state.x, state.throwMass);
+            return;
+        }
+        // Landing surfaces must be strictly below the throw origin
+        // (a window top above his hand must not catch the ball on
+        // its way up); see _ballLandingTop.
+        ball.startY = gy;
+    }
+
+    /** One flight pass: step the sim, resolve hits and landings,
+     * sync the survivors' actors. */
+    _stepBalls(dtMs, alive, snapshot, monX, monY, monW, monH) {
+        const sim = this._ballSim;
+        if (!sim || sim.balls.length === 0)
+            return;
+        sim.step(dtMs);
+        // Retiring splices the active list; a backward index walk
+        // keeps unvisited indices valid without copying (review
+        // M11: no per-tick allocation, even on the rare path).
+        const balls = sim.balls;
+        for (let i = balls.length - 1; i >= 0; i--) {
+            const ball = balls[i];
+            const victim = this._ballHitVictim(ball, monX, monY);
+            if (victim) {
+                this._retireBall(ball);
+                const thrower = ball.thrownBy;
+                const throwerX = thrower && thrower.state
+                    ? monX + thrower.originX + thrower.state.x
+                    : ball.x;
+                // The reaction is the brain's call (hat events and
+                // mid-hit victims no-op it; the splat still lands).
+                victim.brain.hitBy(throwerX - monX - victim.originX);
+                const headY = monY + victim.state.y -
+                    BALL_HEAD_H * victim.actorH;
+                if (victim.ground.bare) {
+                    // The bare panel line cannot hold a pile: the
+                    // splat shows on the victim and the flakes
+                    // carry the mass to whatever is below, instead
+                    // of silently annihilating it (review M8).
+                    this._splatBall(ball, headY);
+                } else {
+                    victim.ground.addSnow(victim.state.x, ball.mass);
+                }
+                continue;
+            }
+            const top = this._ballLandingTop(ball, alive, snapshot,
+                monY, monH);
+            if (ball.y >= top) {
+                this._retireBall(ball);
+                this._splatBall(ball, top);
+            }
+        }
+        for (const ball of sim.balls) {
+            const a = this._ballActor(ball.slot);
+            if (a) {
+                // Ball coordinates are monitor-global; the actor
+                // lives in the monitor-local space of its
+                // monitorActor, like the gnome actors (review I2).
+                a.set_translation(Math.round(ball.x - monX - BALL_R),
+                    Math.round(ball.y - monY - BALL_R), 0);
+                a.show();
+            }
+        }
+    }
+
+    /** First grounded, visible gnome whose head the ball has
+     * reached (never the thrower himself). */
+    _ballHitVictim(ball, monX, monY) {
+        for (const g of this._gnomes) {
+            if (g === ball.thrownBy || !g.state || !g.state.visible)
+                continue;
+            const brain = g.brain;
+            if (brain._state === 'parachuting' ||
+                brain._state === 'falling' || brain._hanging)
+                continue;
+            const headX = monX + g.originX + g.state.x;
+            const headY = monY + g.state.y - BALL_HEAD_H * g.actorH;
+            if (hitHead(ball, headX, headY, BALL_HEAD_R))
+                return g;
+        }
+        return null;
+    }
+
+    /** The top edge the ball lands on: landable surface in the
+     * monitor, the panel line, or the monitor floor. Surfaces at
+     * or above the throw origin are excluded - the ball starts
+     * below their tops and must not splat on the way up. */
+    _ballLandingTop(ball, alive, snapshot, monY, monH) {
+        let top = monY + monH;
+        if (alive && snapshot) {
+            for (const s of snapshot.surfaces) {
+                if (s.monitor !== this._monitor || !this._landable(s))
+                    continue;
+                if (ball.x < s.x || ball.x > s.x + s.w)
+                    continue;
+                if (s.y < ball.startY + 1)
+                    continue;
+                if (s.y < top)
+                    top = s.y;
+            }
+            const dockLine = this._dockLine(snapshot);
+            if (dockLine !== null && dockLine >= ball.startY + 1 &&
+                dockLine < top)
+                top = dockLine;
+        }
+        return top;
+    }
+
+    /** A landed ball is 2-3 event flakes sharing its exact mass:
+     * the existing machinery deposits it wherever they fall. */
+    _splatBall(ball, topY) {
+        if (!this._spawnFlake)
+            return;
+        const n = 2 +
+            Math.floor(this._random.next() * (SPLAT_FLAKES - 1));
+        const each = ball.mass / n;
+        for (let i = 0; i < n; i++) {
+            const vx = (this._random.next() * 2 - 1) * SPLAT_VX;
+            const vy = SPLAT_VY[0] +
+                this._random.next() * (SPLAT_VY[1] - SPLAT_VY[0]);
+            this._spawnFlake(ball.x, topY - 4, vx, vy, each);
+        }
+    }
+
+    /** End of flight: free the slot, hide its actor. The ball
+     * object stays pooled with its last position (ghosts are
+     * inert: retire removes them from the step list). */
+    _retireBall(ball) {
+        this._ballSim.retire(ball);
+        const a = this._ballActors[ball.slot];
+        if (a)
+            a.hide();
+    }
+
+    /** The pooled actor for a sim slot, created on first use and
+     * reused for the slot's lifetime (destroyed only on
+     * disable/cull, never per flight). */
+    _ballActor(slot) {
+        let a = this._ballActors[slot];
+        if (!a) {
+            const stageActor =
+                this._stage.monitorActors.get(this._monitor);
+            if (!stageActor)
+                return null; // monitor gone: the flight resolves
+                             // without an actor
+            a = new Clutter.Actor({ reactive: false });
+            a.set_content(this._ballTex);
+            a.set_size(BALL_R * 2, BALL_R * 2);
+            stageActor.add_child(a);
+            this._ballActors[slot] = a;
+        }
+        return a;
+    }
+
+    /** Retire every flight and destroy the pooled actors. */
+    _teardownBalls() {
+        if (this._ballSim) {
+            for (const ball of this._ballSim.balls.slice())
+                this._ballSim.retire(ball);
+        }
+        for (const a of this._ballActors) {
+            if (a) {
+                try {
+                    a.destroy();
+                } catch (e) {
+                    // stage already gone
+                }
+            }
+        }
+        this._ballActors = [];
+    }
+
     _cullAll() {
         for (const g of this._gnomes) {
             try {
@@ -678,10 +1183,17 @@ export class GnomeLayer {
             }
         }
         this._gnomes.length = 0;
+        // No gnomes, no fights: flights in the air resolve to
+        // nothing rather than haunting a creature-free desktop.
+        this._teardownBalls();
     }
 
     _syncActor(g, state) {
         const tex = this._textures[g.brain.personality][state.action][state.frame];
+        // Kept for the ball wiring: live pose (reused brain out)
+        // and sprite height for the head-hit geometry.
+        g.state = state;
+        g.actorH = tex.h;
         g.actor.set_content(tex.image);
         g.actor.set_size(tex.w, tex.h);
         const w = tex.w;

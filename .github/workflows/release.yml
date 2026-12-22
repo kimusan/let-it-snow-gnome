@@ -1,0 +1,77 @@
+name: Release
+
+# Tag v* -> test, package, upload to extensions.gnome.org, attach
+# the zip to a GitHub Release. The metadata.json version must be
+# bumped in the release commit BEFORE tagging (EGO rejects a
+# repeated version); see docs/superpowers/notes/release.md.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write # gh release create
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The suite is pure GJS: the runner just needs the interpreter.
+      - name: Install gjs
+        run: sudo apt-get update && sudo apt-get install -y gjs
+
+      - name: Run the test suite
+        run: gjs -m tests/runTests.js
+
+      # Stage a clean extension copy: the repo root IS the
+      # extension dir, but only runtime files may ship. The
+      # exclude list is explicit and reviewed, not a whitelist
+      # guess - anything new added to the repo decides its own
+      # fate here.
+      - name: Stage the extension
+        run: |
+          mkdir -p dist
+          rsync -a . dist/ \
+            --exclude '.git' \
+            --exclude '.github' \
+            --exclude '.superpowers' \
+            --exclude 'dist' \
+            --exclude 'docs' \
+            --exclude 'tests' \
+            --exclude 'tools' \
+            --exclude 'gnomes/src' \
+            --exclude 'gnomes/profiles' \
+            --exclude 'gnomes/Gnomes.zip'
+          test -f dist/gnomes/packed/gnome1.json
+          test -f dist/extension.js
+          test -d dist/schemas
+
+      # Fresh compiled schemas inside the package (the committed
+      # file is for the live symlink; the zip gets its own).
+      - name: Compile schemas
+        run: glib-compile-schemas dist/schemas/
+
+      # Third-party action (uncertified), pinned to a tag: it
+      # builds the .shell-extension.zip (EGO's exact layout) and
+      # uploads to extensions.gnome.org.
+      - name: Package and upload
+        uses: murar8/gnome-extensions-action@0.1.1
+        with:
+          source-dir: ./dist
+          output-dir: ./package
+          username: ${{ secrets.GNOME_USERNAME }}
+          password: ${{ secrets.GNOME_PASSWORD }}
+          accept-tos: true
+
+      - name: Attach the zip to a GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release note is the annotated tag's message
+          # (subject -> title, body -> notes), written at tag
+          # time; see docs/superpowers/notes/release.md.
+          gh release create "$GITHUB_REF_NAME" ./package/*.zip \
+            --title "$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")" \
+            --notes "$(git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME")"

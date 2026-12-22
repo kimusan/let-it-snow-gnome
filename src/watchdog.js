@@ -27,16 +27,40 @@ export class BudgetController {
         this._min = min;
         this._max = max;
         this._initial = this._budget;
+        this._default = initial; // schema default: the auto-mode anchor
         this._ema = 0;
         this._breaches = 0;
         this._cheap = 0;
+        // Who owns the budget: the watchdog (auto) or the user
+        // (manual - reportCost becomes a no-op pass-through).
+        this._auto = true;
     }
 
     get budget() {
         return this._budget;
     }
 
+    set budget(v) {
+        this._budget = Math.max(this._min, Math.min(this._max, v | 0));
+    }
+
+    setAuto(auto) {
+        this._auto = auto;
+        if (auto) {
+            // Returning to auto mode never inherits the stale
+            // manual value as a ratchet: re-anchor at the schema
+            // default and let the EMA judge cost from scratch.
+            this._initial = this._default;
+            this._budget = this._default;
+            this._ema = 0;
+            this._breaches = 0;
+            this._cheap = 0;
+        }
+    }
+
     reportCost(ms) {
+        if (!this._auto)
+            return this._budget; // manual: the user's word is final
         if (!Number.isFinite(ms) || ms < 0)
             return this._budget;
         // EMA with alpha 0.5: a single spike cannot breach on its own,

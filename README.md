@@ -67,14 +67,24 @@ How it behaves:
 ## Gnomes
 
 Small gnomes occasionally drop in — but only while the computer
-is idle. Leave the machine alone for about a minute and the first
-one parachutes down from the top of the screen; the longer the
-idle stretch, the more join (up to three at a time, chosen from a
-cast of six — three grown gnomes, a lady, and two kids, the kids
-a head shorter than the grown-ups). They prefer landing where
+is idle. Leave the machine alone for about half a minute and the
+first one parachutes down from the top of the screen; the longer
+the idle stretch, the more join (up to three at a time, chosen
+from a cast of six — three grown gnomes, a lady, and two kids,
+the kids a head shorter than the grown-ups). They prefer landing where
 snow has piled up — the panel, or the top edge of a window — and
 the moment you touch the keyboard or mouse they finish what they
 are doing and leave.
+
+Their visiting habits are yours to tune in preferences, under
+Creatures: how long the machine must be idle before the first one
+arrives, how quickly the others follow, how many may visit at
+once, and how tall they are (as a percentage of the dock's
+height — and they are drawn sharp on HiDPI screens at any size).
+There is also a show mode: "Only while idle" is the default
+behavior described above, while "Always" drops the idle gate
+entirely — gnomes will visit, stroll, and have snowball fights
+while you work.
 
 Who they are and why they gripe, nap, and parachute the way they
 do: [The Gnomes](docs/gnome-story.md).
@@ -94,14 +104,40 @@ he lands on whatever is below. A window closed or moved under his
 feet, or a gnome strolling off a window edge on his way out, gets
 the same parachute ride down.
 
-On a dry day they still visit: parachute in, put up an umbrella
-and take a nap — even in the rain; without snow there is simply
-nothing to shovel. Without a dock, gnomes only parachute onto
-window tops. They hide with the overview and disappear at once
-when the master switch or the Creatures "Gnomes" toggle in
-preferences is off. They are pure decoration: click-through,
-capped at three, and drawn on a slow timer of their own that
-stays off the weather simulation's hot path.
+The weather sets their mood. Rain puts umbrellas up for the
+stroll; a sunny day brings out the sunglasses and a parasol to
+nap in the shade; wind makes Moss lean into his walk, sends
+Nils' kite up mid-stroll, and turns Brum's and Tova's umbrellas
+inside out when rain and wind combine. A real gust — a sharp
+spike over the steady wind — can take Pip's or Freja's hat clean
+off, and the chase runs at double stroll speed until it is
+caught. On a dry day there is simply nothing to shovel: they
+stroll, nap, and fly kites instead. Without a dock, gnomes only
+parachute onto window tops. They hide with the overview and
+disappear at once when the master switch or the Creatures
+"Gnomes" toggle in preferences is off. They are pure decoration:
+click-through, capped at three, and drawn on a slow timer of
+their own that stays off the weather simulation's hot path.
+
+When the ground is snowy and at least two gnomes are around, they
+seek each other out for snowball fights: a gnome who spots a
+duel-ready peer hurries over, squares up facing him, and the two
+exchange balls until the scrap runs its course — then disperse in
+opposite directions for a stretch of shoveling before anyone
+feels like another round. A thrower leads his aim at where a
+fellow gnome is heading, and a hit turns the victim to face the
+thrower before he throws back. Parachuting arrivals prefer to
+land near a gnome already present, so pairs actually form.
+Sometimes a ball is just lobbed off into
+the open for the joy of it, and every ball is honest snow: dug
+from a real pile, and settled back where it ends up — splatted as
+real flakes on a surface or the panel, or added to a fellow
+gnome's pile when it finds its mark. Nothing starts while you
+are working; the fights are idle-only.
+
+The weather moods follow the live weather: manual mode offers
+only snow or rain, so the sunglasses, the parasol naps, and the
+kite appear on live-weather dry and windy days.
 
 ## Tests
 
@@ -121,3 +157,8 @@ journalctl -b /usr/bin/gnome-shell | grep let-it-snow
 
 If the watchdog notices frame cost, it lowers the particle budget
 automatically; the current budget is visible in the settings dialog.
+By default that tuning is automatic — but if you would rather
+trade CPU for a proper blizzard, turn automatic performance off
+and set the particle budget yourself (up to 8000 flakes); the
+extension then uses your value as-is, no shrinking behind your
+back.

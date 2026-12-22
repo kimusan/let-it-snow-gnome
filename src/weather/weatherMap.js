@@ -95,6 +95,7 @@ export function mergeLiveSnapshot({ manual, live, masterEnabled, budget }) {
     return {
         ...manual,
         enabled: !!masterEnabled && live.precipitating,
+        precipitating: live.precipitating,
         type: live.type,
         intensity: live.intensity,
         windDirectionMode: 'fixed',
@@ -115,5 +116,8 @@ export function mergeLiveSnapshot({ manual, live, masterEnabled, budget }) {
 export function effectiveSnapshot({ manual, live, source, masterEnabled, budget }) {
     if (source === 'live' && live)
         return mergeLiveSnapshot({ manual, live, masterEnabled, budget });
-    return { ...manual, budget };
+    // Manual mode offers only snow and rain: it always precipitates.
+    // The flag exists so gnome behavior can tell a dry live day
+    // from a wet one (and from a disabled master switch).
+    return { ...manual, precipitating: true, budget };
 }

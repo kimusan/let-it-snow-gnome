@@ -14,6 +14,20 @@ test('spawn respects budget', () => {
     equal(system.size(), 3, 'three active particles');
 });
 
+test('noWind flakes fall straight through a blow', () => {
+    // Sliding-off snow must not be altered by the wind (live-round
+    // finding: lines of shed flakes streaming sideways). A noWind
+    // spawn keeps its tumble impulse and falls at its own rate.
+    const system = new ParticleSystem({ budget: 10 });
+    system.spawn(ParticleType.SNOW, 500, 100, 0, 0,
+        { force: true, noWind: true });
+    for (let i = 0; i < 10; i++)
+        system.step(100, { vx: 400, vy: 0 }, [], { x: 0, y: 0, w: 1920, h: 1080 });
+    const flake = system._pool.filter(p => p.active)[0];
+    ok(flake, 'flake still alive');
+    ok(Math.abs(flake.x - 500) < 1, `x unmoved by the blow, got ${flake.x}`);
+});
+
 test('particles die at the ground surface', () => {
     const system = new ParticleSystem({ budget: 10 });
     system.spawn(ParticleType.SNOW, 500, 1000, 0, 0);

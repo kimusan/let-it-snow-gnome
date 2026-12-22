@@ -61,7 +61,7 @@ export class ParticleSystem {
         this._splashes = [];
     }
 
-    spawn(type, x, y, vx, vy, { force = false, ttl = 0, mass = 0 } = {}) {
+    spawn(type, x, y, vx, vy, { force = false, ttl = 0, mass = 0, noWind = false } = {}) {
         if (this._activeCount >= this._budget) {
             if (!force)
                 return false;
@@ -98,6 +98,9 @@ export class ParticleSystem {
         p.stickId = null;
         p.stickSide = 0;
         p.mass = mass;
+        // Slide-off snow: no wind drag while falling (the wind
+        // never alters the fall; the tumble impulse is all it has).
+        p.noWind = noWind;
         p.active = true;
         this._activeCount++;
         return true;
@@ -211,6 +214,10 @@ export class ParticleSystem {
 
             if (p.stickId) {
                 p.vx = 0;
+                p.vy = p.fall;
+            } else if (p.noWind) {
+                // Falls straight: keeps its tumble impulse, no drag
+                // toward the wind, terminal speed is its own fall.
                 p.vy = p.fall;
             } else {
                 p.vx += (wx - p.vx) * Math.min(1, drag * dt);

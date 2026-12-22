@@ -7,7 +7,7 @@ import { shakeIntensity } from './shakeoff.js';
 
 // Spawn rate (particles per second) at a 1920 px wide spawn rect,
 // scaled by actual width. Tuning constants; watchdog caps the total.
-const INTENSITY_SPAWNS_PER_SEC = { light: 10, medium: 40, heavy: 120 };
+const INTENSITY_SPAWNS_PER_SEC = { light: 10, medium: 40, heavy: 150 };
 const REFERENCE_WIDTH = 1920;
 // How much depth one landing adds to a profile column (px).
 const SNOW_PER_FLAKE = 1.0;
@@ -194,6 +194,13 @@ export class WeatherController {
         return entry ? entry.profile : null;
     }
 
+    /** Live wind velocity in px/s (gnome layer: gust signal for
+     * the hat event and weather-keyed walks). Reused object - do
+     * not retain. */
+    get windVelocity() {
+        return this._wind.velocity;
+    }
+
     /**
      * A loose event flake entering the particle system from outside
      * the weather loop (a gnome tossing a shovel-load over his
@@ -253,13 +260,16 @@ export class WeatherController {
 
     onFreeEvent(event, entry) {
         if (event.type === 'fall-off') {
+            // The slab leaves the pile's BOTTOM - at the edge line,
+            // like water drips - carrying its real mass so it lands
+            // as snow below, and falling wind-free.
             this._particles.spawn(
                 ParticleType.SNOW,
                 entry.surface.x + event.x,
-                entry.surface.y - entry.profile.heightAt(event.x),
+                entry.surface.y - 2,
                 event.vx,
                 event.vy,
-                { force: true }
+                { force: true, mass: event.amount, noWind: true }
             );
         } else if (event.type === 'drip') {
             this._particles.spawn(

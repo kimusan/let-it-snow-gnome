@@ -72,5 +72,37 @@ sprite size/canvas conventions as the existing sheets.
   snowball targeting rules (only idle targets? max one target
   per visit?).
 
-Awaiting: the user will drop the sprites into gnomes/ and say
-when ready.
+Awaiting: the user will drop the sprites into gnomes/src/ (the
+pack pipeline below) and say when ready.
+
+## Measured character scales (Dec 21 2026, live-round finding)
+
+The delivered auxiliary sheets are NOT one uniform character
+scale. Measured (median torso width vs each main sheet's walk
+row, cross-checked with leg-band width and frame height so poses
+do not read as scale), baked out at build time by the packer's
+SHEET_SCALE table:
+
+- `-2` (parachute, hang-on): walk scale, 1.0 (hang-on's width is
+  the spread-eagle pose; its height is 1.08x)
+- `-3`: Pip hat 1.0, Brum inside-out 1.0, Moss wind-fight 2.0,
+  Tova inside-out 2.0, Freja hat 2.0, Nils kite ~1.8
+- `-4` (sunglasses/umbrella/throw): uniformly ~1.2
+- `-5` (hit-face): ~2.0-2.3, per personality in SHEET_SCALE
+
+## Pack pipeline (Dec 21 2026)
+
+The runtime art is packed, not the delivered sheets:
+
+1. Deliver sheets into `gnomes/src/` (PNG + slicer JSON; the
+   slicer `tools/slice-gnome-sheets.py` writes its JSONs there).
+2. Re-measure any new sheet against its main sheet's walk row and
+   update `SHEET_SCALE` in `tools/pack-gnome-sheets.py`.
+3. Run `python3 tools/pack-gnome-sheets.py` - writes
+   `gnomes/packed/gnomeN.{png,json}` (one file per personality,
+   action rows in ACTIONS order, uniform scale baked in).
+4. Commit the packed output; the loader and
+   `tests/testGnomePacks.js` read `gnomes/packed/` only.
+
+If art is re-delivered for any of these sheets, re-measure and
+update SHEET_SCALE in the packer (the runtime divides nothing).

@@ -26,6 +26,10 @@
     <value nick="auto" value="0"/>
     <value nick="manual" value="1"/>
   </enum>
+  <enum id="org.gnome.shell.extensions.let-it-snow.gnome-show-mode">
+    <value nick="idle-only" value="0"/>
+    <value nick="always" value="1"/>
+  </enum>
   <schema id="org.gnome.shell.extensions.let-it-snow" path="/org/gnome/shell/extensions/let-it-snow/">
     <key name="weather-enabled" type="b">
       <default>true</default>
@@ -86,9 +90,14 @@
     </key>
     <key name="watchdog-budget" type="i">
       <default>400</default>
-      <range min="50" max="2000"/>
+      <range min="50" max="8000"/>
       <summary>Particle budget</summary>
-      <description>Maximum particles; the watchdog tunes this automatically based on frame cost.</description>
+      <description>Maximum particles; the watchdog tunes this automatically based on frame cost while automatic performance is on, and the user owns it while off.</description>
+    </key>
+    <key name="auto-performance" type="b">
+      <default>true</default>
+      <summary>Automatic performance</summary>
+      <description>Let the watchdog shrink and grow the particle budget with the frame cost; when off, the particle budget setting is used as-is.</description>
     </key>
     <key name="weather-source" enum="org.gnome.shell.extensions.let-it-snow.weather-source">
       <default>'manual'</default>
@@ -144,6 +153,35 @@
       <default>true</default>
       <summary>Gnomes enabled</summary>
       <description>Small gnomes occasionally visit the panel while the computer is idle.</description>
+    </key>
+    <key name="gnome-idle-delay" type="i">
+      <default>30</default>
+      <range min="5" max="600"/>
+      <summary>Gnome idle delay</summary>
+      <description>Seconds of idle time before the first gnome arrives.</description>
+    </key>
+    <key name="gnome-arrival-spacing" type="i">
+      <default>20</default>
+      <range min="5" max="300"/>
+      <summary>Gnome arrival spacing</summary>
+      <description>Seconds between gnome arrivals, measured from the last arrival.</description>
+    </key>
+    <key name="gnome-max-concurrent" type="i">
+      <default>3</default>
+      <range min="1" max="5"/>
+      <summary>Maximum concurrent gnomes</summary>
+      <description>How many gnomes may visit at the same time.</description>
+    </key>
+    <key name="gnome-size" type="i">
+      <default>100</default>
+      <range min="50" max="200"/>
+      <summary>Gnome size</summary>
+      <description>Gnome height as a percentage of the size derived from the dock.</description>
+    </key>
+    <key name="gnome-show-mode" enum="org.gnome.shell.extensions.let-it-snow.gnome-show-mode">
+      <default>'idle-only'</default>
+      <summary>Show gnomes</summary>
+      <description>Only while the computer is idle, or always - in always mode gnomes visit, stroll, and have snowball fights while you work.</description>
     </key>
   </schema>
 </schemalist>

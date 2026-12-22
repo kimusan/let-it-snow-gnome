@@ -87,13 +87,55 @@ export default class LetItSnowExtension extends Extension {
                 overview: Main.overview,
                 layoutManager: Main.layoutManager,
             },
-            worldProvider: () => ({
-                active: this._idleMonitor.get_idletime() < 10000,
-                snowing: this._appliedSnapshot.enabled &&
-                    this._appliedSnapshot.type === 'snow',
-                masterEnabled: this._settings.get_boolean('weather-enabled'),
-                creaturesEnabled: this._settings.get_boolean('creatures-enabled'),
+            // Gnome behavior knobs, read live each gnome tick; the
+            // only exception is gnome-size, which rebuilds the art
+            // via the settings router below.
+            gnomeParams: () => ({
+                firstArrivalMs:
+                    this._settings.get_int('gnome-idle-delay') * 1000,
+                arrivalStepMs:
+                    this._settings.get_int('gnome-arrival-spacing') * 1000,
+                maxConcurrent:
+                    this._settings.get_int('gnome-max-concurrent'),
+                sizePercent: this._settings.get_int('gnome-size'),
             }),
+            worldProvider: () => {
+                const s = this._appliedSnapshot;
+                // enabled is masterSwitch && precipitating, so a dry
+                // live day has enabled === false - the mood signals
+                // gate on the master switch and precipitating
+                // directly, not on enabled.
+                const masterOn =
+                    this._settings.get_boolean('weather-enabled');
+                const precip = s.precipitating !== false;
+                const wind = this._controller
+                    ? this._controller.windVelocity : null;
+                return {
+                    // In always mode the idle gate is dropped: the
+                    // brain still receives active:false (so nobody
+                    // leaves when you type), and the gnome layer
+                    // feeds it a synthetic ever-growing idle clock
+                    // so arrivals cadence off wall time - a user
+                    // who keeps working still gets visits.
+                    always: this._settings.get_string('gnome-show-mode') ===
+                        'always',
+                    active: this._settings.get_string('gnome-show-mode') ===
+                        'always' ? false
+                        : this._idleMonitor.get_idletime() < 10000,
+                    snowing: masterOn && precip && s.type === 'snow',
+                    // v1.4 weather bundle: sunny is weather on and
+                    // nothing precipitating (live dry days only -
+                    // manual mode has no dry option); rain is a
+                    // precipitating rain report.
+                    sunny: masterOn && !precip,
+                    rain: masterOn && precip && s.type === 'rain',
+                    windStrength: s.windStrength,
+                    windSpeedPx: wind ? Math.hypot(wind.vx, wind.vy) : 0,
+                    windVx: wind ? wind.vx : 0,
+                    masterEnabled: masterOn,
+                    creaturesEnabled: this._settings.get_boolean('creatures-enabled'),
+                };
+            },
         });
         this._gnomeLayer.enable();
 
@@ -119,8 +161,6 @@ export default class LetItSnowExtension extends Extension {
                 this._renderer?.setCornerDrape(settings.get_boolean('corner-drape'));
                 return;
             }
-            if (key === 'watchdog-budget')
-                return;
             // Status keys are written by the live service itself; the
             // indicator owns its own visibility.
             if (key === 'live-status' || key === 'live-last-success' ||
@@ -129,6 +169,37 @@ export default class LetItSnowExtension extends Extension {
             // The gnome layer reads this next tick; no re-apply.
             if (key === 'creatures-enabled')
                 return;
+            // Gnome art rebuilds in place; the other gnome keys are
+            // read by the providers on the next gnome tick.
+            if (key === 'gnome-size') {
+                this._gnomeLayer?.reloadArt();
+                return;
+            }
+            if (key.startsWith('gnome-'))
+                return;
+            // Budget ownership: manual mode applies the user's
+            // value at once; auto mode re-anchors the watchdog at
+            // the schema default. The tick writes the key back
+            // only in auto mode.
+            if (key === 'auto-performance') {
+                const auto = settings.get_boolean('auto-performance');
+                this._budgetController.setAuto(auto);
+                if (!auto)
+                    this._budgetController.budget =
+                        settings.get_int('watchdog-budget');
+                this._appliedBudget = this._budgetController.budget;
+                this._applyCurrent();
+                return;
+            }
+            if (key === 'watchdog-budget') {
+                if (!settings.get_boolean('auto-performance')) {
+                    this._budgetController.budget =
+                        settings.get_int('watchdog-budget');
+                    this._appliedBudget = this._budgetController.budget;
+                    this._applyCurrent();
+                }
+                return;
+            }
             if (key === 'weather-source') {
                 if (settings.get_string('weather-source') === 'live') {
                     this._startLiveService();
@@ -185,8 +256,15 @@ export default class LetItSnowExtension extends Extension {
         this._budgetController = new BudgetController({
             initial: defaultBudget,
             min: 50,
-            max: 2000,
+            max: 8000,
         });
+        // A manual budget applies from the first tick when auto
+        // performance is off (default-on keeps shipped behavior).
+        if (!this._settings.get_boolean('auto-performance')) {
+            this._budgetController.setAuto(false);
+            this._budgetController.budget =
+                this._settings.get_int('watchdog-budget');
+        }
         this._safeTicker = new SafeTicker({
             onTick: dtMs => this._tick(dtMs),
             onDisabled: () => this._renderer.clear(),
@@ -232,7 +310,11 @@ export default class LetItSnowExtension extends Extension {
             if (newBudget !== this._appliedBudget) {
                 this._appliedBudget = newBudget;
                 this._applyCurrent();
-                this._settings.set_int('watchdog-budget', newBudget);
+                // Auto mode only: in manual mode the key is the
+                // user's word and never gets written behind their
+                // back.
+                if (this._settings.get_boolean('auto-performance'))
+                    this._settings.set_int('watchdog-budget', newBudget);
             }
             if (!alive) {
                 console.warn('[let-it-snow] watchdog: effect self-disabled after repeated failures');

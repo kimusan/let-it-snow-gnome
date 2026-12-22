@@ -83,6 +83,22 @@ const LIVE_SNOW = mapReport({ weathercode: 73, snowfall: 3.0, precipitation: 3.0
 const LIVE_DRY = mapReport({ weathercode: 0, precipitation: 0, snowfall: 0,
     windspeed: 5, winddirection: 20, windgusts: 6 });
 
+test('snapshots carry a precipitating flag for the gnomes', () => {
+    // Manual mode always precipitates (only snow/rain exist).
+    const m = effectiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
+        source: 'manual', masterEnabled: true, budget: 400 });
+    equal(m.precipitating, true);
+    // A dry live report marks the merged snapshot dry - that is
+    // what makes sunny-day gnome behavior possible.
+    const d = effectiveSnapshot({ manual: MANUAL, live: LIVE_DRY,
+        source: 'live', masterEnabled: true, budget: 400 });
+    equal(d.precipitating, false);
+    // And a precipitating live report keeps it true.
+    const w = effectiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
+        source: 'live', masterEnabled: true, budget: 400 });
+    equal(w.precipitating, true);
+});
+
 test('master switch off stays off regardless of the report', () => {
     const s = mergeLiveSnapshot({ manual: MANUAL, live: LIVE_SNOW,
         masterEnabled: false, budget: 120 });

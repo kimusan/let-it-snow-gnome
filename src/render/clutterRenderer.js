@@ -3,14 +3,18 @@ import Cogl from 'gi://Cogl';
 import St from 'gi://St';
 import Cairo from 'cairo';
 import { ParticleType } from '../weather/particles.js';
+import { SNOW_MAX_DEPTH } from '../weather/accumulation.js';
 import { sideStreakLength, cornerTaper, cornerDrape, CORNER_INSET, CORNER_DROP } from './renderer.js';
 
-// Snow pile canvas: PROFILE_MAX_DEPTH above the edge line (edgeLimit
-// is 40, so 64 leaves headroom) plus CORNER_DROP below it, where the
-// draped pile ends hang over rounded corners. The canvas's bottom is
-// the edge line plus the droop; the edge line itself sits at
-// PROFILE_MAX_DEPTH from the top.
-const PROFILE_MAX_DEPTH = 64;
+// Snow pile canvas: PROFILE_MAX_DEPTH above the edge line plus
+// CORNER_DROP below it, where the draped pile ends hang over
+// rounded corners. The canvas's bottom is the edge line plus the
+// droop; the edge line itself sits at PROFILE_MAX_DEPTH from the
+// top. The profile simulation caps piles at SNOW_MAX_DEPTH - the
+// tallest drawn pile, one pixel below the edge line - so the
+// canvas holds exactly one pixel of headroom above any pile the
+// sim can produce.
+const PROFILE_MAX_DEPTH = SNOW_MAX_DEPTH + 1;
 const PROFILE_CANVAS_H = PROFILE_MAX_DEPTH + CORNER_DROP;
 const SNOW_TEX = 10;
 const RAIN_TEX_W = 4;
