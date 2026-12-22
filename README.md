@@ -1,11 +1,32 @@
 # Let It Snow
 
+![Let It Snow on a GNOME 46 desktop](screenshot.png)
+
 A GNOME Shell extension that renders live weather on your desktop. Snow
 falls and accumulates on window edges and panels, rain bounces and runs
 off, wind pushes everything around - and moving a window fast shakes its
 snow off.
 
 Currently targeting GNOME Shell 46 (Ubuntu 24.04, Wayland).
+
+## Install
+
+Grab the latest `let-it-snow@kim.schulz.dk.shell-extension.zip` from the
+[releases page](https://github.com/kimusan/let-it-snow-gnome/releases),
+then:
+
+```sh
+gnome-extensions install --force let-it-snow@kim.schulz.dk.shell-extension.zip
+```
+
+Log out and back in (Wayland does not reload extension code), then:
+
+```sh
+gnome-extensions enable let-it-snow@kim.schulz.dk
+```
+
+Once the extension passes review on extensions.gnome.org, the one-click
+install there becomes the easy path.
 
 ## Install (development)
 
@@ -69,12 +90,12 @@ How it behaves:
 Small gnomes occasionally drop in — but only while the computer
 is idle. Leave the machine alone for about half a minute and the
 first one parachutes down from the top of the screen; the longer
-the idle stretch, the more join (up to three at a time, chosen
-from a cast of six — three grown gnomes, a lady, and two kids,
-the kids a head shorter than the grown-ups). They prefer landing where
-snow has piled up — the panel, or the top edge of a window — and
-the moment you touch the keyboard or mouse they finish what they
-are doing and leave.
+the idle stretch, the more join (three at a time by default,
+chosen from a cast of six — three grown gnomes, a lady, and two
+kids, the kids a head shorter than the grown-ups). They prefer
+landing where snow has piled up — the panel, or the top edge of
+a window — and the moment you touch the keyboard or mouse they
+finish what they are doing and leave.
 
 Their visiting habits are yours to tune in preferences, under
 Creatures: how long the machine must be idle before the first one
@@ -116,8 +137,9 @@ stroll, nap, and fly kites instead. Without a dock, gnomes only
 parachute onto window tops. They hide with the overview and
 disappear at once when the master switch or the Creatures
 "Gnomes" toggle in preferences is off. They are pure decoration:
-click-through, capped at three, and drawn on a slow timer of
-their own that stays off the weather simulation's hot path.
+click-through, capped by the concurrency setting in preferences,
+and drawn on a slow timer of their own that stays off the
+weather simulation's hot path.
 
 When the ground is snowy and at least two gnomes are around, they
 seek each other out for snowball fights: a gnome who spots a
@@ -132,8 +154,9 @@ Sometimes a ball is just lobbed off into
 the open for the joy of it, and every ball is honest snow: dug
 from a real pile, and settled back where it ends up — splatted as
 real flakes on a surface or the panel, or added to a fellow
-gnome's pile when it finds its mark. Nothing starts while you
-are working; the fights are idle-only.
+gnome's pile when it finds its mark. In "Only while idle" mode
+nothing starts while you are working; in "Always" mode the
+scrap happens whether you watch or not.
 
 The weather moods follow the live weather: manual mode offers
 only snow or rain, so the sunglasses, the parasol naps, and the
@@ -162,3 +185,7 @@ trade CPU for a proper blizzard, turn automatic performance off
 and set the particle budget yourself (up to 8000 flakes); the
 extension then uses your value as-is, no shrinking behind your
 back.
+
+## License
+
+GPL-3.0-or-later — see [LICENSE](LICENSE).
