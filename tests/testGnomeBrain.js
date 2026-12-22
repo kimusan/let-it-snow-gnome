@@ -2067,3 +2067,21 @@ test('rain and artless gnomes never duel', () => {
         g2.step(125, duelWorld(peerAt(800)));
     equal(g2._duelPhase, 0, 'no throw art, no duel');
 });
+
+test('a parachute arrival lands on the pile, not the base', () => {
+    // Live-round finding: the chute descended to the edge line
+    // and the feet climbed out of the pile at 20px/tick - he
+    // landed on the window frame, not on the snow.
+    const ground = new DepthProfile({ width: 1000, resolution: 6 });
+    ground.addSnow(400, 50);
+    const g = new Gnome({ personality: 0, random: seqRandom(0),
+        airborne: true, dropX: 400, dropFromY: 0, landingY: 560,
+        ground, speedPxPerSec: 60 });
+    let s;
+    for (let i = 0; i < 60 && g._state === 'parachuting'; i++)
+        s = g.step(125, { active: false, snowing: false,
+            masterEnabled: true, creaturesEnabled: true });
+    equal(g._state, 'entering', 'landed');
+    equal(s.y, 560 - ground.heightAt(400),
+        `feet snapped to the pile top (y=${s.y})`);
+});

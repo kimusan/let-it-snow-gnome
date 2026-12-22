@@ -819,6 +819,13 @@ export class Gnome {
         this._overlayDone.clear();
         this._overlay = 0;
         this._overlayFramesLeft = 0;
+        // Snap the feet onto the pile he landed on. The descent
+        // aims at the pile top, but the surface may have gained
+        // snow while he floated down; without the snap the
+        // smoothing clamp would climb him out of the pile at a
+        // crawl - arrivals stood on the window frame, not the
+        // snow (live-round finding).
+        this._feetY = this._landingY - this._ground.heightAt(this._x);
         this._out.landed = true;
     }
 
@@ -959,7 +966,12 @@ export class Gnome {
             case 'parachuting': {
                 this._airTime += dtMs;
                 this._airY += DESCENT_PX_PER_SEC * dtMs / 1000;
-                if (this._airY >= this._landingY)
+                // Land on the snow, not the frame: the descent
+                // ends at the pile top under the drop point, read
+                // live so a growing pile or a moved surface is
+                // honored at touchdown.
+                if (this._airY >= this._landingY -
+                    this._ground.heightAt(this._x))
                     this._touchdown(world);
                 break;
             }
