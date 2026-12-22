@@ -72,6 +72,7 @@ jobs:
           extra-source: |
             ./dist/src
             ./dist/gnomes
+            ./dist/LICENSE
           username: ${{ secrets.GNOME_USERNAME }}
           password: ${{ secrets.GNOME_PASSWORD }}
           accept-tos: true
