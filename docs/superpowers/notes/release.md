@@ -12,8 +12,12 @@ and attaches the zip to a GitHub Release.
 ## Steps
 
 1. Land everything on main; suite green three times.
-2. Bump `version` in `metadata.json` (EGO rejects a repeated
-   version; use the next integer).
+2. Bump both version numbers:
+   - `version` in `metadata.json` (EGO rejects a repeated
+     version; use the next integer).
+   - `DISPLAY_VERSION` in `prefs.js` - the human-facing string
+     the About dialog shows (matches the tag, e.g. `v1.5` ->
+     `'1.5'`).
 3. Commit the bump, e.g. `chore: bump extension version to 2`.
 4. Tag and push:
    ```bash

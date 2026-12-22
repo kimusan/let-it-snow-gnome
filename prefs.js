@@ -7,6 +7,11 @@ import { geocodeCity } from './src/liveWeather.js';
 import { statusRowText } from './src/weather/display.js';
 
 const REPO_URL = 'https://github.com/kimusan/let-it-snow-gnome';
+// Human-facing version, matching the release tag (vX.Y). Bumped
+// together with metadata.json's EGO integer at release time -
+// see docs/superpowers/notes/release.md. metadata.version is the
+// extensions.gnome.org upload counter and never matches the tag.
+const DISPLAY_VERSION = '1.4';
 const GNOME_BLURB = 'Watched over by a crew of weather gnomes ' +
     'that shovel snow, hang on to shaken windows, and ' +
     'start snowball fights.';
@@ -250,7 +255,7 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
         const meta = this.metadata;
         const row = new Adw.ActionRow({
             title: 'About Let It Snow',
-            subtitle: `Version ${meta.version}`,
+            subtitle: `Version ${DISPLAY_VERSION}`,
         });
         row.add_suffix(new Gtk.Image({ icon_name: 'go-next-symbolic' }));
         row.activatable = true;
@@ -259,7 +264,7 @@ export default class LetItSnowPrefs extends ExtensionPreferences {
                 transient_for: window,
                 application_name: 'Let It Snow',
                 application_icon: 'weather-snow-symbolic',
-                version: String(meta.version),
+                version: DISPLAY_VERSION,
                 comments: `${meta.description} ${GNOME_BLURB}`,
                 website: REPO_URL,
                 issue_url: `${REPO_URL}/issues`,
