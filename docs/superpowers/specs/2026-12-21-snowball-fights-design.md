@@ -142,7 +142,12 @@ duel retargets, which reads as the scrap naturally shifting):
   (`Math.sign(peer.x - x)`), act `snowball-throw` with a per-duel
   budget (see accounting below) and a throw cooldown of 1.5–2.5 s
   between own releases (random-spread, so the two sides desync and
-  the exchange feels messy). Hits land as today: hit-face row, then
+  the exchange feels messy). Minimum separation
+  (`DUEL_MIN_GAP_PX`, 150 px): closer than that the fighter
+  backpedals — walk row, facing the peer — until the gap opens, so
+  no ball leaves an overlapped hand; pinned against a surface edge
+  with nowhere to back up, he holds his ground and throws. Hits
+  land as today: hit-face row, then
   the victim resumes the exchange via the existing retaliation path
   (a reeling peer stays a legal target — he is visibly mid-reaction,
   and the row lasts only ~500 ms).
@@ -213,7 +218,8 @@ packed dimensions automatically.
 - Brain: eligibility gate; seek walks toward a far same-surface peer;
   cross-surface peer → not a partner even if offered (brain filter,
   plus glue contract: same surface only, syntax-gated); exchange
-  faces the peer, releases on cadence, spends the duel budget,
+  faces the peer, keeps the minimum separation, releases on cadence,
+  spends the duel budget,
   retaliations draw from it; a `reeling` peer keeps the duel alive
   and stays aimable; single-tick peer null does not disperse,
   sustained (~1 s) null does; disperse walks away and the re-seek

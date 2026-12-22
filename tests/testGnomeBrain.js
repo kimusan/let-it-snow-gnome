@@ -2098,3 +2098,28 @@ test('a cross-surface peer is never a duel partner', () => {
         g.step(125, duelWorld(cross));
     equal(g._duelPhase, 0, 'no duels across surfaces');
 });
+
+test('the exchange keeps a minimum separation', () => {
+    // Live-round finding: fighters on top of each other look
+    // strange. Too close: back off to a respectful gap first.
+    const g = duelGnome(seqRandom(0.5, 0.9, 0), digGround(1000, 6));
+    g.step(125, duelWorld());
+    g.step(125, duelWorld());
+    g.step(125, duelWorld(peerAt(560))); // 60px away: too close
+    equal(g._duelPhase, 'exchange');
+    let thrownTooClose = false;
+    let spacedThrow = false;
+    for (let i = 0; i < 60 && !spacedThrow; i++) {
+        const s = g.step(125, duelWorld(peerAt(560)));
+        const gap = Math.abs(560 - g._x);
+        if (s.throwMass > 0) {
+            if (gap < 120)
+                thrownTooClose = true;
+            else
+                spacedThrow = true;
+        }
+    }
+    ok(!thrownTooClose, 'no ball left his hand while overlapped');
+    ok(spacedThrow, 'threw once at fighting distance');
+    ok(g._x < 500, `he backed off first (x=${g._x})`);
+});

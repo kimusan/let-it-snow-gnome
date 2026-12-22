@@ -100,6 +100,7 @@ const THROW_CAP = 3;
 const DUEL_BUDGET = 4; // own balls per episode
 const DUEL_CAP = 6; // per-episode cap including retaliations
 const DUEL_STANDOFF_PX = 250; // seek ends inside this distance
+const DUEL_MIN_GAP_PX = 150; // exchange backs off when closer
 const DUEL_MAX_MS = 12000; // exchange deadline
 const PEER_NULL_DISPERSE_MS = 1000; // sustained peer loss
 const RESEEK_MIN_MS = 6000;
@@ -543,6 +544,39 @@ export class Gnome {
                     // peer filter above guarantees same-surface,
                     // so this can only be a same-surface drift.
                     this._enterSeek(peer);
+                } else if (Math.abs(peer.x - this._x) <
+                    DUEL_MIN_GAP_PX) {
+                    // Too close to swing (live-round finding:
+                    // fighters on top of each other look wrong).
+                    // Backpedal to fighting distance first - the
+                    // walk row replaces the throw row, so no ball
+                    // can leave his hand while overlapped. Pinned
+                    // against a surface edge with nowhere to back
+                    // up, he holds his ground and throws.
+                    const away = Math.sign(this._x - peer.x) ||
+                        -this._facing;
+                    let spot = peer.x +
+                        away * (DUEL_MIN_GAP_PX + 20);
+                    spot = Math.min(Math.max(spot, MARGIN),
+                        Math.max(MARGIN,
+                            this._ground.width - MARGIN));
+                    if (Math.abs(spot - this._x) > 1) {
+                        this._action = ACTIONS.indexOf('walk');
+                        this._walk(dtMs, spot, this._speed);
+                        // Face him while backpedaling, not the
+                        // direction of travel.
+                        this._facing =
+                            Math.sign(peer.x - this._x) ||
+                            this._facing;
+                    } else {
+                        this._action =
+                            ACTIONS.indexOf('snowball-throw');
+                    }
+                } else {
+                    // In range with room to swing: the throw row
+                    // owns the sprite again (re-asserted every
+                    // tick - the back-off may have just ended).
+                    this._action = ACTIONS.indexOf('snowball-throw');
                 }
             } else {
                 this._peerNullMs += dtMs;
