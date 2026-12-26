@@ -5,6 +5,7 @@
 // testable in principle; nothing here runs on the weather tick.
 
 import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -180,10 +181,11 @@ export class GnomeLayer {
     enable() {
         this.disable();
         this._texScale = this._maxMonitorScale();
-        this._textures = this._loadTextures();
-        // Any personality loadable at all? (Per-personality
-        // degradation: partial loads keep the feature alive.)
-        this._texOk = this._textures.some(t => t !== null);
+        // Art loads async (shexli X-004); the tick idles on
+        // !this._texOk until the load lands. Any personality
+        // loadable at all? (Per-personality degradation: partial
+        // loads keep the feature alive.)
+        this._texOk = false;
         this._ballSim = new BallSim({ max: BALL_MAX });
         this._ballTex = makeBallTexture(BALL_R, this._texScale);
         this._ticker = new SafeTicker({
@@ -203,6 +205,15 @@ export class GnomeLayer {
         this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TICK_MS, () => {
             const alive = this._ticker.tick(TICK_MS);
             return alive ? GLib.SOURCE_CONTINUE : GLib.SOURCE_REMOVE;
+        });
+        this._loadTextures().then(textures => {
+            // disable() ran while the reads were in flight: the
+            // result belongs to a dead layer, drop it (disable()
+            // already nulled _textures).
+            if (!this._timer)
+                return;
+            this._textures = textures;
+            this._texOk = textures.some(t => t !== null);
         });
     }
 
@@ -233,9 +244,12 @@ export class GnomeLayer {
     reloadArt() {
         if (!this._textures)
             return;
-        try {
-            this._texScale = this._maxMonitorScale();
-            const textures = this._loadTextures();
+        // The load reads _texScale per frame; set it before the
+        // async reads start.
+        this._texScale = this._maxMonitorScale();
+        this._loadTextures().then(textures => {
+            if (!this._timer)
+                return; // disabled mid-reload
             this._ballTex = makeBallTexture(BALL_R, this._texScale);
             this._textures = textures;
             this._texOk = textures.some(t => t !== null);
@@ -244,9 +258,9 @@ export class GnomeLayer {
             // texOk is false): cull for consistency instead.
             if (!this._texOk)
                 this._cullAll();
-        } catch (e) {
+        }).catch(e => {
             console.warn(`[let-it-snow] gnomes: art reload failed: ${e.message}`);
-        }
+        });
     }
 
     /** Largest monitor scale factor: textures load at logical
@@ -274,22 +288,30 @@ export class GnomeLayer {
         // Per-personality degradation (review M1): one corrupt
         // sheet must not kill the whole feature - the director's
         // arrivals for that personality are dropped instead.
+        // Async: the file reads inside run off the shell thread's
+        // blocking path (shexli X-004).
         const textures = [];
         this._avail = [];
-        for (let p = 0; p < PERSONALITY_SCALE.length; p++) {
-            try {
-                textures.push(this._loadPersonality(this._dir, p));
-            } catch (e) {
-                console.warn(`[let-it-snow] gnomes: gnome${p + 1} ` +
-                    `texture load failed: ${e.message}`);
-                textures.push(null);
-                this._avail.push(null);
-            }
-        }
-        return textures;
+        const loadNext = p => {
+            if (p >= PERSONALITY_SCALE.length)
+                return Promise.resolve(textures);
+            return this._loadPersonality(this._dir, p)
+                .then(perAction => {
+                    textures.push(perAction);
+                })
+                .catch(e => {
+                    console.warn(`[let-it-snow] gnomes: ` +
+                        `gnome${p + 1} texture load failed: ` +
+                        `${e.message}`);
+                    textures.push(null);
+                    this._avail.push(null);
+                })
+                .then(() => loadNext(p + 1));
+        };
+        return loadNext(0);
     }
 
-    _loadPersonality(dir, p) {
+    async _loadPersonality(dir, p) {
         // One packed file per personality (built by
         // tools/pack-gnome-sheets.py from the pristine sheets in
         // gnomes/src/): the JSON's rows list is the source of
@@ -308,7 +330,7 @@ export class GnomeLayer {
         // the canopy to ~60% of his walking size (the v1.3
         // shrunken-canopy bug, fixed once by ruling and
         // regressed once by a wrong plan line - review C1).
-        const packed = this._openPacked(dir, p);
+        const packed = await this._openPacked(dir, p);
         let walkRefH = 0;
         for (let f = 0; f < 4; f++)
             walkRefH += packed.cfg.frames[f].h;
@@ -362,12 +384,41 @@ export class GnomeLayer {
     _openPacked(dir, p) {
         const base = GLib.build_filenamev(
             [dir, ...PACKED_DIR, `gnome${p + 1}`]);
-        const img = GdkPixbuf.Pixbuf.new_from_file(`${base}.png`);
-        // TextDecoder, not JSON.parse-on-bytes: the byte array's
-        // implicit toString is a GJS extension, not portable JS.
-        const bytes = GLib.file_get_contents(`${base}.json`)[1];
-        const cfg = JSON.parse(new TextDecoder().decode(bytes));
-        return { img, cfg };
+        // Async reads (shexli X-004: no synchronous file IO on
+        // the shell thread); the pixbuf decodes from the
+        // in-memory stream, which is not file IO.
+        return this._readFile(`${base}.png`).then(pngBytes => {
+            const stream = Gio.MemoryInputStream.new_from_bytes(
+                new GLib.Bytes(pngBytes));
+            const img = GdkPixbuf.Pixbuf.new_from_stream(stream, null);
+            stream.close(null);
+            return this._readFile(`${base}.json`).then(jsonBytes => {
+                // TextDecoder, not JSON.parse-on-bytes: the byte
+                // array's implicit toString is a GJS extension,
+                // not portable JS.
+                const cfg = JSON.parse(
+                    new TextDecoder().decode(jsonBytes));
+                return { img, cfg };
+            });
+        });
+    }
+
+    /** Promise-wrapped async whole-file read; resolves to a
+     * Uint8Array. The async read keeps the shell thread free of
+     * blocking disk IO (shexli X-004). */
+    _readFile(path) {
+        return new Promise((resolve, reject) => {
+            Gio.File.new_for_path(path).load_contents_async(null,
+                (file, result) => {
+                    try {
+                        const [, contents] =
+                            file.load_contents_finish(result);
+                        resolve(contents);
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+        });
     }
 
     _feetHeight() {
@@ -1018,7 +1069,7 @@ export class GnomeLayer {
                 const thrower = ball.thrownBy;
                 const throwerX = thrower && thrower.state
                     ? monX + thrower.originX + thrower.state.x
-                    : ball.x;
+                    : ball.positionX;
                 // The reaction is the brain's call (hat events and
                 // mid-hit victims no-op it; the splat still lands).
                 victim.brain.hitBy(throwerX - monX - victim.originX);
@@ -1037,7 +1088,7 @@ export class GnomeLayer {
             }
             const top = this._ballLandingTop(ball, alive, snapshot,
                 monY, monH);
-            if (ball.y >= top) {
+            if (ball.positionY >= top) {
                 this._retireBall(ball);
                 this._splatBall(ball, top);
             }
@@ -1048,8 +1099,8 @@ export class GnomeLayer {
                 // Ball coordinates are monitor-global; the actor
                 // lives in the monitor-local space of its
                 // monitorActor, like the gnome actors (review I2).
-                a.set_translation(Math.round(ball.x - monX - BALL_R),
-                    Math.round(ball.y - monY - BALL_R), 0);
+                a.set_translation(Math.round(ball.positionX - monX - BALL_R),
+                    Math.round(ball.positionY - monY - BALL_R), 0);
                 a.show();
             }
         }
@@ -1083,7 +1134,7 @@ export class GnomeLayer {
             for (const s of snapshot.surfaces) {
                 if (s.monitor !== this._monitor || !this._landable(s))
                     continue;
-                if (ball.x < s.x || ball.x > s.x + s.w)
+                if (ball.positionX < s.x || ball.positionX > s.x + s.w)
                     continue;
                 if (s.y < ball.startY + 1)
                     continue;
@@ -1110,7 +1161,7 @@ export class GnomeLayer {
             const vx = (this._random.next() * 2 - 1) * SPLAT_VX;
             const vy = SPLAT_VY[0] +
                 this._random.next() * (SPLAT_VY[1] - SPLAT_VY[0]);
-            this._spawnFlake(ball.x, topY - 4, vx, vy, each);
+            this._spawnFlake(ball.positionX, topY - 4, vx, vy, each);
         }
     }
 

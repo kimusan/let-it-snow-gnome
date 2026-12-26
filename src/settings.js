@@ -1,13 +1,6 @@
-import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
-
-const UUID = 'let-it-snow@kim.schulz.dk';
-
-export function getSettings() {
-    const ext = Extension.lookupByUUID(UUID);
-    if (!ext)
-        throw new Error(`[let-it-snow] extension ${UUID} not loaded`);
-    return ext.getSettings();
-}
+// Snapshot of GSettings for the pure simulation modules. The
+// Gio.Settings object itself is created by the Extension base
+// class (this.getSettings()) and passed in by the callers.
 
 /**
  * Flatten GSettings into the plain snapshot consumed by the pure

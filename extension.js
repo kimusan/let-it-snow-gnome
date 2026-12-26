@@ -2,7 +2,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { Stage } from './src/stage.js';
-import { getSettings, snapshot } from './src/settings.js';
+import { snapshot } from './src/settings.js';
 import { buildSurfaces, pausedMonitors, spawnRectsForMonitors } from './src/weather/surfaceModel.js';
 import { WindowTracker } from './src/windows.js';
 import { WeatherController } from './src/weather/controller.js';
@@ -18,11 +18,10 @@ const TICK_MS = 33; // ~30 fps
 
 export default class LetItSnowExtension extends Extension {
     enable() {
-        console.log(`[let-it-snow] enabled (${this.uuid})`);
         this._stage = new Stage();
         this._stage.enable();
         this._renderer = new ClutterRenderer(this._stage);
-        this._settings = getSettings();
+        this._settings = this.getSettings();
         const monitors = Main.layoutManager.monitors;
         const spawnRects = spawnRectsForMonitors(monitors);
         const initialSnapshot = snapshot(this._settings);
@@ -430,6 +429,6 @@ export default class LetItSnowExtension extends Extension {
             this._stage.disable();
             this._stage = null;
         }
-        console.log('[let-it-snow] disabled');
+        this._settings = null;
     }
 }

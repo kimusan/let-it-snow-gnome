@@ -823,8 +823,8 @@ export class Gnome {
         const T = Math.min(THROW_T_MAX,
             Math.max(THROW_T_MIN, Math.abs(lead - fromX) / THROW_FPS_DIV));
         const v = solveThrow(fromX, fromY, lead, aimX.y, T);
-        out.throwVx = v.vx;
-        out.throwVy = v.vy;
+        out.throwVx = v.velocityX;
+        out.throwVy = v.velocityY;
     }
 
     /** Nearest-ish snowy spot within +-RELOCATE_RANGE of x: the

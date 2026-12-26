@@ -10,13 +10,14 @@ const GRAVITY = 900;
 
 /**
  * Launch velocity that carries a ball from (fromX, fromY) to
- * (toX, toY) after T seconds of ballistic flight under GRAVITY.
- * Coordinates are screen-space (+y down). Pure.
+ * (toX, toY) after flightSeconds of ballistic flight under
+ * GRAVITY. Coordinates are screen-space (+y down). Pure.
  */
-export function solveThrow(fromX, fromY, toX, toY, T) {
+export function solveThrow(fromX, fromY, toX, toY, flightSeconds) {
     return {
-        vx: (toX - fromX) / T,
-        vy: (toY - fromY) / T - GRAVITY * T / 2,
+        velocityX: (toX - fromX) / flightSeconds,
+        velocityY: (toY - fromY) / flightSeconds -
+            GRAVITY * flightSeconds / 2,
     };
 }
 
@@ -26,42 +27,50 @@ export function solveThrow(fromX, fromY, toX, toY, T) {
  * null when the pool is full; retire() frees the slot. Pure and
  * allocation-free after construction. `thrownBy` is an opaque
  * glue reference (who threw it); the ball never dereferences it.
+ *
+ * positionX/positionY are the live position; segmentFromX/
+ * segmentFromY hold the previous sample so the head hit test can
+ * cover the whole travelled segment (8fps sampling).
  */
 export class BallSim {
     constructor({ max = 3 } = {}) {
         this._pool = [];
-        for (let i = 0; i < max; i++)
-            this._pool.push({ active: false, slot: i, x: 0, y: 0,
-                px: 0, py: 0, vx: 0, vy: 0, mass: 0, thrownBy: null });
+        for (let slot = 0; slot < max; slot++)
+            this._pool.push({ active: false, slot,
+                positionX: 0, positionY: 0,
+                segmentFromX: 0, segmentFromY: 0,
+                velocityX: 0, velocityY: 0,
+                mass: 0, thrownBy: null });
         // Reused active list: launch/retire keep it in sync; no
         // per-step allocation.
         this.balls = [];
     }
 
-    launch(x, y, vx, vy, mass, thrownBy) {
-        for (const b of this._pool) {
-            if (!b.active) {
-                b.active = true;
-                b.x = x;
-                b.y = y;
-                b.px = x; // path origin for the segment hit test
-                b.py = y;
-                b.vx = vx;
-                b.vy = vy;
-                b.mass = mass;
-                b.thrownBy = thrownBy;
-                this.balls.push(b);
-                return b;
-            }
+    launch(startX, startY, velocityX, velocityY, mass, thrownBy) {
+        for (const ball of this._pool) {
+            if (ball.active)
+                continue;
+            ball.active = true;
+            ball.positionX = startX;
+            ball.positionY = startY;
+            // path origin for the segment hit test
+            ball.segmentFromX = startX;
+            ball.segmentFromY = startY;
+            ball.velocityX = velocityX;
+            ball.velocityY = velocityY;
+            ball.mass = mass;
+            ball.thrownBy = thrownBy;
+            this.balls.push(ball);
+            return ball;
         }
         return null;
     }
 
     retire(ball) {
         ball.active = false;
-        const i = this.balls.indexOf(ball);
-        if (i >= 0)
-            this.balls.splice(i, 1);
+        const index = this.balls.indexOf(ball);
+        if (index >= 0)
+            this.balls.splice(index, 1);
     }
 
     /** One 8fps step. Position uses the exact closed-form update
@@ -69,14 +78,16 @@ export class BallSim {
      * on target with zero accumulated drift - semi-implicit Euler
      * accumulates g*dt*T/2 ~ 4.5px over a 0.8s flight. */
     step(dtMs) {
-        const dt = dtMs / 1000;
-        const half = GRAVITY * dt * dt / 2;
-        for (const b of this.balls) {
-            b.px = b.x; // pre-step position: the hit test covers
-            b.py = b.y; // the whole segment travelled this tick
-            b.x += b.vx * dt;
-            b.y += b.vy * dt + half;
-            b.vy += GRAVITY * dt;
+        const seconds = dtMs / 1000;
+        const halfGravityDrop = GRAVITY * seconds * seconds / 2;
+        for (const ball of this.balls) {
+            // pre-step position: the hit test covers the whole
+            // segment travelled this tick
+            ball.segmentFromX = ball.positionX;
+            ball.segmentFromY = ball.positionY;
+            ball.positionX += ball.velocityX * seconds;
+            ball.positionY += ball.velocityY * seconds + halfGravityDrop;
+            ball.velocityY += GRAVITY * seconds;
         }
     }
 }
@@ -86,23 +97,30 @@ export class BallSim {
  * tick cross - the head? The gnome tick samples flights at 8fps,
  * up to ~80px of travel per sample, so a point-only test lets a
  * perfect aim slip between samples; the check therefore covers
- * the segment (px,py) -> (x,y). Balls without px/py (plain
- * points, tests) fall back to the point test.
+ * the travelled segment. Balls without a stored segment origin
+ * (plain points, tests) fall back to the point test.
  */
-export function hitHead(ball, headX, headY, r = 25) {
-    const ax = ball.px ?? ball.x;
-    const ay = ball.py ?? ball.y;
-    const bx = ball.x - ax;
-    const by = ball.y - ay;
-    const len2 = bx * bx + by * by;
-    if (len2 === 0) {
-        const dx = ball.x - headX;
-        const dy = ball.y - headY;
-        return dx * dx + dy * dy <= r * r;
+export function hitHead(ball, headX, headY, headRadius = 25) {
+    const segmentStartX = ball.segmentFromX ?? ball.positionX;
+    const segmentStartY = ball.segmentFromY ?? ball.positionY;
+    const segmentDeltaX = ball.positionX - segmentStartX;
+    const segmentDeltaY = ball.positionY - segmentStartY;
+    const segmentLengthSquared =
+        segmentDeltaX * segmentDeltaX + segmentDeltaY * segmentDeltaY;
+    if (segmentLengthSquared === 0) {
+        const offsetX = ball.positionX - headX;
+        const offsetY = ball.positionY - headY;
+        return offsetX * offsetX + offsetY * offsetY <=
+            headRadius * headRadius;
     }
-    const t = Math.max(0, Math.min(1,
-        ((headX - ax) * bx + (headY - ay) * by) / len2));
-    const cx = ax + t * bx - headX;
-    const cy = ay + t * by - headY;
-    return cx * cx + cy * cy <= r * r;
+    // Closest point of the segment to the head, clamped to the
+    // segment: the parametric position of the perpendicular foot.
+    const travelFraction = Math.max(0, Math.min(1,
+        ((headX - segmentStartX) * segmentDeltaX +
+            (headY - segmentStartY) * segmentDeltaY) /
+        segmentLengthSquared));
+    const closestX = segmentStartX + travelFraction * segmentDeltaX - headX;
+    const closestY = segmentStartY + travelFraction * segmentDeltaY - headY;
+    return closestX * closestX + closestY * closestY <=
+        headRadius * headRadius;
 }
